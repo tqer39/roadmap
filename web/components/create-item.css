@@ -1,0 +1,86 @@
+.create-button {
+  width: auto;
+  height: auto;
+  min-height: 2.5rem;
+  padding: 0.4rem 0.8rem;
+  font-size: 1rem;
+}
+.create-dialog {
+  margin: auto;
+  zoom: var(--z, 1);
+  width: min(36rem, calc((100vw - 1rem) / var(--z, 1)));
+  max-height: calc((100dvh - 2rem) / var(--z, 1));
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--background);
+  color: var(--foreground);
+}
+.create-dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+.create-panel {
+  border: 0;
+  box-shadow: none;
+}
+.create-heading {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.create-heading h2 {
+  margin: 0;
+  font-size: 1.3rem;
+  overflow-wrap: anywhere;
+}
+.create-form fieldset {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.create-form input,
+.create-form textarea,
+.create-form select {
+  width: 100%;
+  min-width: 0;
+  padding: 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 0.3rem;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+}
+.create-form p,
+.create-pending p {
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.create-dialog :focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: 3px;
+}
+.create-pending {
+  margin-top: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.create-dialog .zoom {
+  position: static;
+  width: fit-content;
+  margin-bottom: 1rem;
+}
+.creation-empty {
+  max-width: 42rem;
+  padding: 2rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.creation-empty h2 {
+  margin-top: 0;
+}

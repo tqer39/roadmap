@@ -1,0 +1,47 @@
+name: Worker のデプロイ
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-worker
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # 公開リポジトリの main で、Actions デプロイを明示的に有効にした場合だけ実行する。
+    if: ${{ !github.event.repository.private && vars.DEPLOY_WITH_ACTIONS == 'true' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ROADMAP_CUSTOM_DOMAIN: ${{ vars.ROADMAP_CUSTOM_DOMAIN }}
+      ROADMAP_WORKERS_DEV: ${{ vars.ROADMAP_WORKERS_DEV }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 12.18.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.24.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: 両方の D1 を移行して Worker をデプロイ
+        # 対象の環境だけに絞った資格情報をリポジトリの Secrets に設定する。
+        uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          packageManager: pnpm
+          command: |
+            d1 migrations apply DB --remote
+            d1 migrations apply AUTH_DB --remote
+            deploy

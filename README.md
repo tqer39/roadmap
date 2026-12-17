@@ -1,0 +1,223 @@
+# roadmap
+
+人とエージェントが同じタスクを読み書きできる、小規模なチーム向けのセルフホスト型プロジェクト管理ツールです。
+共用のホスト版は提供しておらず、利用者がそれぞれ自分の Cloudflare 環境に構築して使います。Cloudflare Workers 上で動き、データの正本は D1 です。
+
+![架空のサンプルデータを表示したカード画面](docs/images/sample-board.png)
+
+- カード・一覧・ガントチャートで、進捗、工程、親子関係、依存、待ちの理由を確認できます。
+- 複数の画面へ WebSocket で更新を知らせ、最新のデータを取り直します。
+- MCP、HTTP API、CLI から同じ操作を使えます。版の照合で更新の衝突を検出します。
+- GitHub でのサインイン、利用者の許可一覧、個人用トークン、MCP の OAuth に対応します。
+
+架空のサンプルには「庭の手入れ」「本棚アプリ」「旅行の計画」があります。
+カードには進捗と工程が並び、ガントには「野菜を決める → 土を用意する → 種をまく」の依存が表示されます。
+本の登録の下には子タスクがあり、詳細から親の付け替えと解除ができます。
+サンプルは `sample/seed.sql` にあり、実際の取り組みのデータは同梱しません。
+
+## 手元で試す
+
+[mise](https://mise.jdx.dev/getting-started.html) を用意し、次を実行します。
+Python、Node.js、pnpm などの版は `.standards/mise.project.toml` で固定しています。
+
+```bash
+mise install
+mise run repo:setup
+mise run repo:dev
+```
+
+`repo:setup` は依存を入れ、`.dev.vars.example` を非公開の `.dev.vars` に写し、lefthook を入れます。
+`repo:dev` は手元の D1 2 つへマイグレーションを適用し、空の DB にだけ架空のサンプルを入れ、Vite を起動します。
+通常は `http://localhost:5173` を開きます。使用中なら端末に表示された URL を使います。
+既定の `DEV_LOGIN=dev` は localhost だけで GitHub を省略でき、本番用の認証情報やキーチェーンは不要です。
+`.dev.vars` に長いランダムな `COOKIE_SECRET` を用意し、実際の秘密値は example に戻さないでください。
+開発中に GitHub 認証を使う場合は、開発用 App を別に作り、callback を `http://localhost:5173/oauth/callback` にします。
+`.dev.vars` の `DEV_LOGIN` を空にし、その App の `GITHUB_CLIENT_ID`・`GITHUB_CLIENT_SECRET` と、
+自分の実際の GitHub ID を含む `ALLOWED_GITHUB_LOGINS` を設定してから開発サーバーを再起動してください。
+`DEV_LOGIN=dev` が残っている間は GitHub を経由しません。同期済みの値で起動する場合も同じ設定が必要です。
+
+```bash
+mise run check
+mise run repo:hooks:check -- --all-files
+```
+
+`check` は lint・型・整形・Python と Worker と画面のテスト・Terraform のモック・ビルド・標準との整合を検査します。
+実サービスへのデプロイは行いません。フックは lefthook です。
+タスク定義は `.standards/mise.project.toml` を編集し、dev-standards の plan / apply で生成します。
+`mise.toml` は直接編集しません。コマンド一覧は `mise tasks ls` にあります。
+
+## 自分の Cloudflare にデプロイする
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/tqer39/roadmap)
+
+ボタンの利用には公開済みのソースリポジトリ、GitHub アカウント、Cloudflare アカウントが必要です。
+自分の公開フォークから立てるときは、ボタンのリンクの `url=` を自分のリポジトリに変更してください。
+
+1. GitHub の Settings → Developer settings → GitHub Apps → New GitHub App で App を登録します。
+   Homepage URL は予定する公開 URL、Callback URL は `https://<自分のホスト名>/oauth/callback` にします。
+   このアプリはログイン時のユーザー情報だけを使うので、リポジトリの権限・Webhook・秘密鍵は不要です。
+   Webhook の Active を外し、Client ID を控えて Client secret を発行してください。
+   OAuth App を使う場合は同じ Settings 内の OAuth apps → New OAuth App で同じ URL を登録します。
+   詳細は [GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) と
+   [OAuth App](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app) を参照してください。
+2. ボタンを押し、自分のリポジトリ・Worker・新しい資源名を選びます。
+   既存の環境と資源を共有しない名前にし、次の値を入力します。
+3. ビルドは `pnpm build`、デプロイは `pnpm run deploy` を確認します。
+   デプロイはデータ用と認証用の両 D1 にマイグレーションを適用してから Worker を配置します。
+4. 実際の公開 URL を App の Homepage と Callback に反映し、許可一覧の先頭の利用者でサインインします。
+   DB は空で始まります。「取り組みを追加」で題名と目的を入力してください。
+   ID は英小文字・数字・ハイフンを使います。英語の題名からは候補が入り、日本語の題名では自分で入力します。
+   作成した取り組みの「タスクを追加」で題名を入力すると、最初のタスクを作れます。工程は任意です。
+   CLI のインストールは不要です。架空の例なら、題名「庭の手入れ」、目的「家庭菜園を始める」、ID `garden`、
+   タスク「育てる野菜を決める」の順に入力します。
+   現在、作成した取り組みの ID・題名・目的を変更する操作はありません。保存前に確認してください。
+   保存結果を確認できないときは入力を保持し、「同じ内容を再送」で二重作成せずに確認できます。
+   CLI や MCP も使う場合は [接続手順](#cli-と-mcp-の接続) を参照してください。
+
+| 名前 | 値と用途 |
+| --- | --- |
+| `GITHUB_CLIENT_ID` | App の Client ID |
+| `GITHUB_CLIENT_SECRET` | 同じ App の Client secret |
+| `COOKIE_SECRET` | 環境ごとに新しい乱数。例: `openssl rand -base64 32` |
+| `ALLOWED_GITHUB_LOGINS` | `login:数値のGitHub id` のカンマ区切り。先頭が管理者 |
+| `DEV_LOGIN` | 本番は空にする |
+| `TIME_ZONE` | 完了日などの基準。IANA の名前（例: `UTC`） |
+
+GitHub の数値の id は `https://api.github.com/users/<login>` の `id` で確認します。
+許可一覧が空・不正なら誰もサインインできません。`dev:0` は本番で使いません。
+例の COOKIE_SECRET は localhost 専用です。本番の入力欄では必ず新しく生成した乱数へ置き換えてください。
+localhost 以外では空・公開例・32 文字未満の鍵を拒否します。32 バイト乱数の base64・hex 形式は使えます。
+DEV_LOGIN や id 0 の許可項目が残っている場合も、サインイン・API・MCP は設定エラー（503）で止まります。
+上の最初の 4 値は Worker の秘密値として設定し、リポジトリには保存しません。
+入力の説明は `package.json` の `cloudflare.bindings`、必須の秘密値は `wrangler.jsonc` の `secrets.required` にあります。
+
+### ボタンが用意する範囲
+
+2026-12-17 に [Cloudflare の公式仕様](https://developers.cloudflare.com/workers/platform/deploy-buttons/) を確認しました。
+ボタンはソースを利用者のアカウントへ複製し、Workers Builds の連携を作ります。
+Wrangler 設定から D1・KV・Durable Object を自動作成して結び付ける仕様です。
+この構成は D1 2 つ（`DB`・`AUTH_DB`）、KV 1 つ（`OAUTH_KV`）、SQLite の Durable Object（`HUB`）です。
+秘密値は `.dev.vars.example` から入力欄を作り、説明を package.json から読みます。値の発行は利用者が行います。
+ボタンは GitHub App の登録・秘密値の生成・許可する利用者の判断・Custom Domain の取得は行いません。
+この構成でボタンを押して最後まで配置する実機検証は **未確認** です。
+資源作成、2 DB の移行、秘密値の反映とサインインの完了を、自分の環境で確認してください。
+
+### 手元から更新する場合
+
+この経路はボタンなどで Worker・2 つの D1・KV を作成済みの場合に使います。
+新規の資源がない状態では、移行を先に実行するこのコマンドでは初回配置できません。
+Cloudflare の認証を自分の環境で用意し、Worker の秘密値を設定した後、
+`pnpm run deploy` を実行します。これは本番の両 DB のマイグレーションとデプロイを行います。
+既存資源を使う場合は、自分の binding の ID を git 管理外の Wrangler 設定へ渡してください。
+Vite の `cloudflare({ configPath: ... })` と Wrangler の `--config` で同じ設定を指定し、
+ビルド・移行・デプロイの Worker 名と binding が一致することを確認します。
+外部設定を使う場合は、上の package script の代わりに、同等のビルド・両 DB の移行・配置を
+それぞれの設定指定付きで実行してください。この設定変更を含む手動の初回構築は未確認です。
+Vite の指定は [プラグイン API](https://developers.cloudflare.com/workers/vite-plugin/reference/api/)、
+設定は [Wrangler](https://developers.cloudflare.com/workers/wrangler/configuration/) と
+[秘密値](https://developers.cloudflare.com/workers/configuration/secrets/) を参照してください。
+
+既定は `workers.dev` です。Custom Domain を Wrangler に管理させる場合だけ、
+ビルド時の `ROADMAP_CUSTOM_DOMAIN` に自分のホスト名を指定します。対象アカウントに有効な zone が必要です。
+Terraform で管理する場合は `ROADMAP_WORKERS_DEV=false` を指定し、両変数は併用しません。
+既存のドメイン割り当ては変数を消すだけでは外れません。
+[Cloudflare の手順](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) に従ってください。
+任意の Terraform 構成は [infra/](infra/README.md) にあります。
+
+既存の GitHub Actions デプロイは、公開リポジトリで `DEPLOY_WITH_ACTIONS=true` を設定した場合だけ動きます。
+利用する場合は Workers Builds の連携を外し、`CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID` を GitHub Secrets に用意します。
+アプリの 4 つの秘密値は Worker 側に設定します。複数のデプロイ経路を同時に有効にしないでください。
+この Actions 経路は、リポジトリに保存された Wrangler 設定を使い、git 管理外の外部設定には対応しません。
+別名の Worker・DB や外部の binding 設定を使う場合はこの経路を有効にせず、
+[設定を指定する手動更新](#手元から更新する場合) を使ってください。
+PR・push の検査 CI は追加せず、ローカルの lefthook で検証します。
+
+## CLI と MCP の接続
+
+CLI はリポジトリ直下の、git 管理外の `roadmap.toml` で接続先を選びます。
+新しい clone・worktree ごとに設定します。設定なしでは読み書きとも止まり、YAML へ自動で切り替わりません。
+
+```toml
+source = "api"
+api_url = "https://roadmap.example.com"
+```
+
+画面上部の「個人用トークン」で管理者が名前と権限を選び、発行します。
+一度だけ表示される値をコピーし、macOS では次の隠し入力に貼り付けます。
+トークンはキーチェーンに保存し、コマンド引数や環境変数へ入れません。
+
+```bash
+mise run repo:token:save -- https://roadmap.example.com
+mise run repo:roadmap -- next --json
+mise run repo:roadmap -- show T-1 --version --json
+mise run repo:roadmap -- status T-1 in_progress --expected-version 3
+```
+
+CLI のトークン保管は現在 macOS のキーチェーン専用です。
+Linux・Windows では MCP の OAuth または自分の認証済み HTTP クライアントを使います。
+YAML は移行・テスト・退避用だけに残し、利用するときは `source = "yaml"` を明示します。
+通常のタスク操作は [AGENTS.md](AGENTS.md) を参照してください。
+実行環境は 1〜64 文字の自由入力で、空白だけの値と制御文字は使えません。以前の環境名もそのまま保存・取得できます。
+新しい環境名を使う前に、利用する全 clone・worktree の CLI とスキーマを更新してください。
+更新前の CLI は手元の固定一覧で API の応答も検証するため、新しい環境名を含むボードの読み取りを拒否します。
+
+MCP クライアントには `https://<自分のホスト名>/mcp` を Streamable HTTP の接続先として登録します。
+ブラウザで GitHub にサインインし、読む権限（`mcp:read`）・書く権限（`mcp:write`）を同意画面で選びます。
+設定のキーはクライアントごとに異なるため、そのクライアントの remote MCP / OAuth の手順に従ってください。
+`next_tasks`、`show_task`、`add_initiative`、`add_task`、`set_status` などを CLI と同じ検証で使えます。
+
+## 更新と退避
+
+更新前にデータ用と認証用の D1 をそれぞれ退避し、変更した migrations を確認します。
+`pnpm install --frozen-lockfile` と `mise run check` を通してから、自分が選んだデプロイ経路を使います。
+DB の表は自動で元に戻らないので、コードだけを戻して互換性が保てるとは限りません。
+
+D1 の [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) は Free で 7 日、Paid で 30 日です。
+長期の退避には [D1 export](https://developers.cloudflare.com/d1/best-practices/import-export-data/) を使い、
+SQL・認証情報・移行用の YAML をリポジトリ外のアクセス制限された場所へ保存します。
+復旧・YAML からの取り込み・書き込み停止の詳細は [運用手順](docs/runbooks/maintenance.md) にあります。
+`events` は更新履歴ですがバックアップの代わりではありません。認証 DB の復旧は失効状態にも影響するため別に判断します。
+
+## 制限と費用
+
+2026-12-17 の公式文書による目安です。無料を保証せず、アカウント全体の利用量を確認してください。
+
+| 対象 | Free の主な枠・費用の基準 |
+| --- | --- |
+| [Workers](https://developers.cloudflare.com/workers/platform/pricing/) | 動的リクエスト 10 万/日。Paid は月額最低 5 USD と超過利用分 |
+| [D1](https://developers.cloudflare.com/d1/platform/pricing/) | 読み取り 500 万行/日、書き込み 10 万行/日、合計 5 GB |
+| [KV](https://developers.cloudflare.com/kv/platform/pricing/) | 読み取り 10 万キー/日、書き込み 1,000 キー/日、保存 1 GB |
+| [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) | SQLite 版は Free 対応。要求 10 万/日、実行時間 13,000 GB-s/日 |
+
+この構成は静的アセットも Worker を先に通すため、画面の配信も Worker の要求枠を使います。
+Free の枠を超えると操作が失敗する場合があります。ビルド、独自ドメイン、ほかのサービスの費用も別に確認してください。
+全体のデータを取得する画面と 1 つの Hub による書き込み直列化は、小規模の利用を想定しています。
+多数の同時更新や非常に大きいボードの性能は未検証です。
+開発用ログインは本番で使えず、CLI のキーチェーン対応と MCP クライアントの OAuth 対応にも制限があります。
+
+## 公開前の検査
+
+自分の変更やビルドした配布物を公開する前に、秘密値や個人の情報が含まれていないかを確認します。
+`scripts/check_public.py` は gitleaks と固定文字列の語一覧で、本文と相対パスを検査します。
+一覧は git 管理外の UTF-8 ファイル（1 行 1 語、BOM・空行・前後空白なし）に置きます。
+値や検出した本文はログへ出しません。実際の語は公開する人が決め、一覧自体を公開物へ含めません。
+
+```bash
+export ROADMAP_PRIVATE_TERMS_FILE=/private/terms.txt
+mise run repo:public:check -- --tracked
+mise run repo:public:check -- --directory dist/client
+mise run repo:public:check -- --commit <検査するコミットのSHA>
+```
+
+`--tracked` は作業ツリーでなく index 全体を検査するので、対象の変更を先にステージします。
+`--commit` は指定コミットの全ファイルと、その SHA から作る隔離ビルドの配布物を検査します。
+実データを含むファイルや履歴を公開しないでください。
+架空の語で成功しても、実際の語の除去を証明しません。画像・符号化や圧縮された情報・コミットの作者とメッセージも別に確認します。
+詳しい公開の境界は [設計書 8 章](docs/design/agents-realtime-db.md#8-public-にできる形にする) を参照してください。
+
+## ライセンス
+
+MIT（[LICENSE](LICENSE) を参照）。
+
+ビルド時に client と Worker の配布依存から許諾文を自動収集し、両方の配布先に `THIRD_PARTY_LICENSES.txt` を生成します。
+公開環境では `/THIRD_PARTY_LICENSES.txt` から認証なしで読めます。依存のライセンスや許諾文が見つからない場合、ビルドは失敗します。

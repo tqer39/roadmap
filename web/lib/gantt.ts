@@ -1,0 +1,427 @@
+// ガントチャートの計算（src/roadmap/gantt.py の移植）。DOM を使わず、描くための座標を返す。
+import type { Initiative, Task } from "../../shared/types";
+import { dayToIso, isoToDay, weekday, ymd } from "./dates";
+import { CLOSED, clip, type Index, type State, stateOf, taskNum, taskUrl, textWidth } from "./model";
+import type { Slot } from "./schedule";
+
+export const LABEL_W = 400;
+export const DAY_W = 30;
+export const ROW_H = 30;
+export const GROUP_H = 32;
+export const HEAD_H = 44;
+export const BAR_H = 16;
+export const FONT = 14; // 行ラベルの文字サイズ。clip の幅の見積もりにも使う
+export const PHASE_W = 52;
+export const INDENT = 16; // 子の行の字下げ
+export const MAX_INDENT = 6; // これより深い段は同じ字下げにして、ラベルの欄からはみ出さないようにする
+export const RECENT_DAYS = 14; // 最近終わったタスクは文脈として出す
+export const PAST_LIMIT = 21; // これより前は左端で切る
+export const FUTURE_LIMIT = 120; // これより先は右端で切る（遠い期限で図が横に伸びすぎないように）
+export const WEEKDAYS = "月火水木金土日";
+
+const bySlot = (slots: Map<string, Slot>) => (a: string, b: string) => {
+  const sa = slots.get(a) as Slot;
+  const sb = slots.get(b) as Slot;
+  return sa.start - sb.start || sa.end - sb.end || taskNum(a) - taskNum(b);
+};
+
+/**
+ * 取り組みのガントに出すタスク: 開いているもの、最近終わったもの、開いているタスクの依存先、
+ * それらの親（同じ取り組みの中）。
+ */
+export function visibleTasks(slug: string, idx: Index, slots: Map<string, Slot>, base: number): string[] {
+  const shown: string[] = [];
+  const inShown = new Set<string>();
+  const add = (id: string) => {
+    shown.push(id);
+    inShown.add(id);
+  };
+  for (const t of idx.values()) {
+    if (t.initiative !== slug) continue;
+    const s = slots.get(t.id);
+    if (!s) continue;
+    if (!CLOSED.has(t.status) || s.end > base - RECENT_DAYS) add(t.id);
+  }
+  for (const tid of [...shown]) {
+    for (const d of idx.get(tid)?.depends_on ?? []) {
+      if (slots.has(d) && idx.get(d)?.initiative === slug && !inShown.has(d)) add(d);
+    }
+  }
+  for (const tid of [...shown]) {
+    let p = idx.get(tid)?.parent ?? null;
+    const seen = new Set<string>(); // 親が循環していても止まる
+    while (p && slots.has(p) && idx.get(p)?.initiative === slug && !inShown.has(p) && !seen.has(p)) {
+      seen.add(p);
+      add(p);
+      p = idx.get(p)?.parent ?? null;
+    }
+  }
+  return shown.sort(bySlot(slots));
+}
+
+/** 親の下に子を並べた行の順。各行は [id, 祖先の id を近い順に]。親が行にないものは根にする。 */
+export function tree(tids: string[], idx: Index, slots: Map<string, Slot>): [string, string[]][] {
+  const present = new Set(tids);
+  const kids = new Map<string | null, string[]>();
+  for (const tid of tids) {
+    const p = idx.get(tid)?.parent ?? null;
+    const key = p && present.has(p) ? p : null;
+    kids.set(key, [...(kids.get(key) ?? []), tid]);
+  }
+  for (const v of kids.values()) v.sort(bySlot(slots));
+  const order: [string, string[]][] = [];
+  // 深い入れ子でも止まらないよう、再帰せずに積んでたどる
+  const stack: [string, string[]][] = [...(kids.get(null) ?? [])].reverse().map((r) => [r, []]);
+  while (stack.length) {
+    const [tid, anc] = stack.pop() as [string, string[]];
+    order.push([tid, anc]);
+    for (const k of [...(kids.get(tid) ?? [])].reverse()) stack.push([k, [tid, ...anc]]);
+  }
+  return order;
+}
+
+export type Group = [title: string, tids: string[]];
+export type GanttView = { key: string; label: string; groups: Group[]; count: number };
+
+/** 取り組み選択の中身。「すべて」と、取り組みごと（他の取り組みにある依存先も行に足す）。 */
+export function ganttViews(
+  active: Initiative[],
+  idx: Index,
+  slots: Map<string, Slot>,
+  base: number,
+  titleOf: (slug: string) => string,
+): GanttView[] {
+  const per = active
+    .map((i): [Initiative, string[]] => [i, visibleTasks(i.id, idx, slots, base)])
+    .filter(([, v]) => v.length);
+  const mk = (key: string, label: string, groups: Group[]): GanttView => ({
+    key,
+    label,
+    groups,
+    count: groups.reduce((n, g) => n + g[1].length, 0),
+  });
+  const views = [
+    mk(
+      "all",
+      "すべて",
+      per.map(([i, v]): Group => [i.title, v]),
+    ),
+  ];
+  for (const [i, tids] of per) {
+    const groups: Group[] = [[i.title, tids]];
+    // 他の取り組みにある依存先も行として出し、矢印が切れないようにする
+    const outside = new Map<string, string[]>();
+    for (const tid of tids) {
+      for (const d of idx.get(tid)?.depends_on ?? []) {
+        const o = idx.get(d)?.initiative;
+        if (o && slots.has(d) && o !== i.id && !(outside.get(o) ?? []).includes(d)) {
+          outside.set(o, [...(outside.get(o) ?? []), d]);
+        }
+      }
+    }
+    for (const [o, ds] of outside) groups.push([`${titleOf(o)}（依存先）`, ds]);
+    views.push(mk(i.id, i.title, groups));
+  }
+  return views;
+}
+
+// --- 配置 ---
+
+export type Bar =
+  | { kind: "summary"; path: string }
+  | { kind: "edge"; path: string }
+  | { kind: "rect"; x: number; y: number; width: number; height: number };
+
+export type GanttRow = {
+  id: string;
+  y: number;
+  state: State;
+  hasKids: boolean;
+  folded: boolean;
+  indent: number;
+  mark: string;
+  label: string;
+  url: string | null;
+  tip: string;
+  barClass: string;
+  bar: Bar;
+  phase: { index: number; name: string } | null;
+  due: { path: string; late: boolean } | null;
+  dueOut: { left: string; right: string; late: boolean };
+  note: { kind: "late" | "why"; x: number; text: string } | null;
+  textY: number;
+  cy: number;
+  /** 軸の外へ出ていない矢印の端（折りたたんだときも、見えている行の値で引き直す） */
+  srcX: number;
+  dstX: number;
+  srRight: boolean;
+};
+
+export type GanttDay = { x: number; iso: string; day: number; weekend: boolean; month: string | null; wd: string };
+export type GanttDep = { path: string; from: string; to: string; wait: boolean; far: boolean };
+export type GanttLayout =
+  | { empty: true }
+  | {
+      empty: false;
+      width: number;
+      height: number;
+      days: GanttDay[];
+      groups: { y: number; title: string }[];
+      rows: GanttRow[];
+      deps: GanttDep[];
+      todayX: number;
+      edgeRight: number;
+      edgeLeft: number;
+      /** 軸の右端（今日の線や週末帯の高さは height） */
+      last: number;
+    };
+
+/** folded に入っている id の子孫の行は詰めて隠す。 */
+export function layoutGantt(
+  groups: Group[],
+  idx: Index,
+  slots: Map<string, Slot>,
+  base: number,
+  phaseOrder: string[],
+  folded: ReadonlySet<string> = new Set(),
+): GanttLayout {
+  type RowSrc = { kind: "group"; title: string } | { kind: "task"; id: string };
+  const src: RowSrc[] = [];
+  const ancs = new Map<string, string[]>();
+  for (const [title, gtids] of groups) {
+    src.push({ kind: "group", title });
+    for (const [tid, anc] of tree(gtids, idx, slots)) {
+      src.push({ kind: "task", id: tid });
+      ancs.set(tid, anc);
+    }
+  }
+  const hasKids = new Set([...ancs.values()].filter((a) => a.length).map((a) => a[0]));
+  const tids = src.flatMap((r) => (r.kind === "task" ? [r.id] : []));
+  if (!tids.length) return { empty: true };
+  const slotOf = (id: string) => slots.get(id) as Slot;
+  const taskOf = (id: string) => idx.get(id) as Task;
+
+  // 期限も軸の範囲に含める。ただし今日から PAST_LIMIT 日前〜FUTURE_LIMIT 日後で切り、
+  // その外の期限は端に日付付きで示す。
+  const dues = tids.flatMap((t) => (taskOf(t).due ? [isoToDay(taskOf(t).due as string)] : []));
+  const lo = base - PAST_LIMIT;
+  const hi = base + FUTURE_LIMIT;
+  const first = Math.min(Math.max(Math.min(...tids.map((t) => slotOf(t).start), ...dues), lo), base - 2);
+  const last = Math.max(
+    Math.min(Math.max(...tids.map((t) => slotOf(t).end), ...dues.map((d) => d + 2)), hi),
+    base + 14,
+  );
+  const nDays = last - first + 1;
+  const width = LABEL_W + nDays * DAY_W;
+
+  const x = (d: number) => LABEL_W + (d - first) * DAY_W;
+  /** 軸の両端で止めた x。軸の外の日付は端に寄せる。 */
+  const xc = (d: number) => x(Math.min(Math.max(d, first), last));
+  /** 予定が丸ごと軸の外なら、その側を返す。 */
+  const outside = (s: Slot): "left" | "right" | "" => (s.end <= first ? "left" : s.start >= last ? "right" : "");
+  const range = (s: Slot) => `${dayToIso(s.start)}〜${dayToIso(s.end - 1)}`;
+
+  /** 軸の外の予定と期限を、左右の端に出す文字にまとめる。 */
+  const edgeText = (tid: string) => {
+    const sl = slotOf(tid);
+    const t = taskOf(tid);
+    const side = outside(sl);
+    const e = { left: [] as string[], right: [] as string[] };
+    if (side) e[side].push(range(sl));
+    if (t.due) {
+      const d = isoToDay(t.due);
+      if (d + 1 > last) e.right.push(`期限 ${t.due}`);
+      else if (d < first) e.left.push(`期限 ${t.due}`);
+    }
+    return {
+      left: e.left.length ? `← ${e.left.join(" / ")}` : "",
+      right: e.right.length ? `${e.right.join(" / ")} →` : "",
+    };
+  };
+  const edgeR = x(last) + DAY_W - 14; // 端の文字の位置（右は右寄せ）
+  const edgeL = LABEL_W + 14;
+  const exText = new Map(tids.map((t) => [t, edgeText(t)]));
+  const ex = (id: string) => exText.get(id) as { left: string; right: string };
+
+  // 依存の矢印の端の x。軸の外の予定は、端の文字に重ならないところで止める。
+  const srcX = (n: string) => {
+    const side = outside(slotOf(n));
+    if (side === "left") return edgeL + textWidth(ex(n).left) + 4;
+    if (side === "right") return edgeR - textWidth(ex(n).right) - 4;
+    return xc(slotOf(n).end);
+  };
+  const dstX = (n: string) =>
+    outside(slotOf(n)) === "right" ? edgeR - textWidth(ex(n).right) - 4 : xc(slotOf(n).start);
+
+  // 行の y。たたまれた行の子孫は詰める。
+  const ys = new Map<string, number>();
+  const groupYs: { y: number; title: string }[] = [];
+  let y = HEAD_H;
+  for (const r of src) {
+    if (r.kind === "group") {
+      groupYs.push({ y, title: r.title });
+      y += GROUP_H;
+    } else if (!(ancs.get(r.id) as string[]).some((a) => folded.has(a))) {
+      ys.set(r.id, y);
+      y += ROW_H;
+    }
+  }
+  const height = y + 6;
+
+  const days: GanttDay[] = [];
+  for (let i = 0; i < nDays; i++) {
+    const d = first + i;
+    const c = ymd(d);
+    const wd = weekday(d);
+    days.push({
+      x: x(d),
+      iso: dayToIso(d),
+      day: c.day,
+      weekend: wd >= 5,
+      month: i === 0 || c.day === 1 ? `${c.year}-${String(c.month).padStart(2, "0")}` : null,
+      wd: WEEKDAYS[wd],
+    });
+  }
+
+  const rows: GanttRow[] = [];
+  for (const tid of tids) {
+    const y0 = ys.get(tid);
+    if (y0 === undefined) continue;
+    const t = taskOf(tid);
+    const s = slotOf(tid);
+    const st = stateOf(t, idx);
+    const side = outside(s);
+    const b0 = Math.max(s.start, first);
+    const b1 = Math.min(s.end, last);
+    const bx = x(b0);
+    const bw = (b1 - b0) * DAY_W;
+    const anc = ancs.get(tid) as string[];
+    const cls = `bar s-${st}${s.startAuto ? " auto" : ""}${s.endAuto ? " open-end" : ""}${s.overdue ? " overdue" : ""}`;
+    const tip = [
+      `${tid} ${t.title}`,
+      `${t.initiative} / ${t.status}`,
+      `${range(s).replace("〜", " 〜 ")}（開始: ${s.startAuto ? "自動" : "指定"}、終わり: ${s.endAuto ? "自動" : "指定"}）`,
+    ];
+    if (t.depends_on.length) tip.push(`依存: ${t.depends_on.join(", ")}`);
+    if (t.blocked_reason) tip.push(`止まっている理由: ${t.blocked_reason}`);
+    if (s.overdue) tip.push("期限に間に合わない");
+    if (anc.length > MAX_INDENT) tip.push(`階層: ${anc.length + 1} 段目（${MAX_INDENT + 1} 段目より深い字下げは省く）`);
+    const ty = y0 + ROW_H / 2 + FONT / 2 - 2;
+    const cy = y0 + ROW_H / 2;
+    const late = s.overdue;
+    let due: GanttRow["due"] = null;
+    let dx = 0;
+    if (t.due) {
+      const d = isoToDay(t.due);
+      if (first <= d && d + 1 <= last) {
+        // 軸の外の期限は端の文字で出す
+        dx = x(d + 1);
+        due = { path: `M${dx},${cy - 7} L${dx + 6},${cy} L${dx},${cy + 7} L${dx - 6},${cy} z`, late };
+      }
+    }
+    let bar: Bar;
+    if (s.summary && !side) {
+      // 子の期間をまとめた親のバー: 両端が下へ伸びる括弧の形
+      const yt = y0 + 8;
+      const r = bx + bw - 1;
+      bar = {
+        kind: "summary",
+        path: `M${bx + 1},${yt} H${r} V${yt + 12} L${r - 6},${yt + 6} H${bx + 7} L${bx + 1},${yt + 12} z`,
+      };
+    } else if (side) {
+      // 丸ごと軸の外の予定: 端に向きの三角を置く（色は状態）
+      const e = side === "right" ? x(last) + DAY_W - 2 : LABEL_W + 2;
+      const sg = side === "right" ? -1 : 1;
+      bar = { kind: "edge", path: `M${e},${cy} L${e + 9 * sg},${cy - 7} L${e + 9 * sg},${cy + 7} z` };
+    } else {
+      bar = { kind: "rect", x: bx + 1, y: y0 + (ROW_H - BAR_H) / 2, width: Math.max(bw - 2, 4), height: BAR_H };
+    }
+    const noteX = Math.max(bx + bw, dx + 8) + 6;
+    let note: GanttRow["note"] = null;
+    // 軸の外の予定は端の文字と重なるので、補足は行のツールチップだけにする
+    if (!side) {
+      if (s.overdue) note = { kind: "late", x: noteX, text: "期限超過" };
+      else if (st === "stuck" && t.blocked_reason)
+        note = { kind: "why", x: noteX, text: clip(t.blocked_reason, 320, 13) };
+    }
+    const indent = 8 + INDENT * Math.min(anc.length, MAX_INDENT);
+    const room = LABEL_W - PHASE_W - 90 - (indent - 8) - 14;
+    rows.push({
+      id: tid,
+      y: y0,
+      state: st,
+      hasKids: hasKids.has(tid),
+      folded: folded.has(tid),
+      indent,
+      mark: st === "stuck" ? "■ " : "",
+      label: clip(t.title, room, FONT),
+      url: taskUrl(t),
+      tip: tip.join("\n"),
+      barClass: cls,
+      bar,
+      // 工程は行ラベルの右端に色付きの札で出す（status の色とは別の軸）
+      phase: t.phase && phaseOrder.includes(t.phase) ? { index: phaseOrder.indexOf(t.phase), name: t.phase } : null,
+      due,
+      dueOut: { left: ex(tid).left, right: ex(tid).right, late },
+      note,
+      textY: ty,
+      cy,
+      srcX: srcX(tid),
+      dstX: dstX(tid),
+      srRight: side === "right",
+    });
+  }
+
+  // 依存の矢印（バーより先に描いて下に置く）。行がたたまれていたら、見えている祖先の行へつなぐ。
+  const rowOf = new Map(rows.map((r) => [r.id, r]));
+  const seen = (id: string): string | null => {
+    if (!ancs.has(id)) return null;
+    if (rowOf.has(id)) return id;
+    return (ancs.get(id) as string[]).find((a) => rowOf.has(a)) ?? null;
+  };
+  const deps: GanttDep[] = [];
+  for (const tid of tids) {
+    const t = taskOf(tid);
+    for (const d of t.depends_on) {
+      if (!ancs.has(d)) continue;
+      const f = seen(d);
+      const to = seen(tid);
+      if (!f || !to || f === to) continue;
+      const rf = rowOf.get(f) as GanttRow;
+      const rt = rowOf.get(to) as GanttRow;
+      const x1 = rf.srcX;
+      const x2 = rt.dstX;
+      const mid = rf.srRight ? Math.max(LABEL_W + 1, Math.min(x1, x2) - 8) : x1 + 6;
+      // 隣り合う日程や重なる日程でも後続へ向ける。左端では上下から入り、ラベル欄を避ける。
+      const bendY = rf.cy + (rt.cy > rf.cy ? ROW_H / 2 : -ROW_H / 2);
+      const path =
+        x2 <= LABEL_W + 8
+          ? `M${x1},${rf.cy} H${mid} V${bendY} H${LABEL_W + 6} V${rt.cy + (rt.cy > rf.cy ? -1 : 1) * (BAR_H / 2 + 1)}`
+          : mid < x2 - 1
+            ? `M${x1},${rf.cy} H${mid} V${rt.cy} H${x2 - 1}`
+            : `M${x1},${rf.cy} H${mid} V${bendY} H${x2 - 8} V${rt.cy} H${x2 - 1}`;
+      deps.push({
+        path,
+        from: d,
+        to: tid,
+        wait: taskOf(d).status !== "done" && !CLOSED.has(t.status),
+        // 端が軸の外にある依存は点線にする
+        far: Boolean(outside(slotOf(d)) || outside(slotOf(tid))),
+      });
+    }
+  }
+
+  return {
+    empty: false,
+    width,
+    height,
+    days,
+    groups: groupYs,
+    rows,
+    deps,
+    todayX: x(base),
+    edgeRight: edgeR,
+    edgeLeft: edgeL,
+    last,
+  };
+}

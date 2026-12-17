@@ -1,0 +1,33 @@
+[project]
+name = "roadmap"
+version = "0.1.0"
+license = "MIT"
+license-files = ["LICENSE"]
+description = "API（D1）の取り組みとタスクを管理する CLI"
+requires-python = ">=3.12"
+dependencies = [
+    "jsonschema>=4.23",
+    "pyyaml>=6.0.2",
+]
+
+[project.scripts]
+roadmap = "roadmap.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.ruff]
+line-length = 100
+extend-include = ["scripts/token-save"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+# 日本語の文言と埋め込みの CSS は折り返すと読みにくいので、行の長さは formatter に任せる。
+ignore = ["E501"]

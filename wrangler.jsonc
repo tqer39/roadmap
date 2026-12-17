@@ -1,0 +1,42 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // 公開するリポジトリに置くので、アカウントや D1 の ID は書かない（設計書 8.1）。
+  // database_id を省くと、wrangler deploy が D1 を作って結び付ける。
+  "name": "roadmap",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    // HTTP の転送と応答の見出しを、静的アセット・SPA も含むすべての道で適用する。
+    "run_worker_first": true
+  },
+  // 書き込みの入口（設計書 4.1）。SQLite の Durable Object は無料プランでも使える。
+  "durable_objects": {
+    "bindings": [{ "name": "HUB", "class_name": "Hub" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "roadmap-data",
+      "migrations_dir": "migrations/data"
+    },
+    // 利用者・トークン・セッション（設計書 6.2）。データとは別の D1
+    {
+      "binding": "AUTH_DB",
+      "database_name": "roadmap-auth",
+      "migrations_dir": "migrations/auth"
+    }
+  ],
+  // MCP の OAuth（workers-oauth-provider）のクライアント・認可・トークン。値はハッシュか暗号化で置かれる
+  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
+  // 秘密でない設定。secrets.required を置くと .dev.vars からは、ここと secrets に書いた名前だけが読まれる。
+  // DEV_LOGIN は手元（localhost）だけで効く近道で、本番では空のまま（設計書 6.2）。
+  "vars": { "TIME_ZONE": "Asia/Tokyo", "DEV_LOGIN": "" },
+  // 足りないと wrangler deploy が失敗する（設計書 7）。値は wrangler secret か .dev.vars に置く
+  "secrets": {
+    "required": ["GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "COOKIE_SECRET", "ALLOWED_GITHUB_LOGINS"]
+  }
+}

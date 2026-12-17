@@ -1,0 +1,42 @@
+# 検査の実行内容は .standards/mise.project.toml に置く。
+# ファイルの選別と実行順序は維持し、mise へ候補をそのまま渡す。
+# 入れ方: mise run repo:setup。全ファイル: mise run repo:hooks:check -- --all-files。
+lefthook: mise exec -- lefthook
+
+pre-commit:
+  parallel: false
+  jobs:
+    - name: check-added-large-files
+      run: mise run repo:hook:check-added-large-files -- {staged_files}
+    - name: check-json
+      run: mise run repo:hook:check-json -- {staged_files}
+    - name: check-yaml
+      run: mise run repo:hook:check-yaml -- {staged_files}
+    - name: detect-private-key
+      run: mise run repo:hook:detect-private-key -- {staged_files}
+    - name: end-of-file-fixer
+      run: mise run repo:hook:end-of-file-fixer -- {staged_files}
+    - name: mixed-line-ending
+      run: mise run repo:hook:mixed-line-ending -- {staged_files}
+    - name: trailing-whitespace
+      run: mise run repo:hook:trailing-whitespace -- {staged_files}
+    - name: standards-check
+      run: mise run standards:check
+    - name: ruff-check
+      run: mise run repo:hook:ruff-check -- {staged_files}
+    - name: ruff-format
+      run: mise run repo:hook:ruff-format -- {staged_files}
+    - name: public-check
+      run: mise run repo:hook:public-check
+    - name: roadmap-validate
+      run: mise run repo:hook:roadmap-validate -- {staged_files}
+    - name: pytest
+      run: mise run repo:hook:pytest -- {staged_files}
+    - name: infra
+      run: mise run repo:hook:infra -- {staged_files}
+    - name: biome
+      run: mise run repo:hook:biome -- {staged_files}
+    - name: typecheck
+      run: mise run repo:hook:typecheck -- {staged_files}
+    - name: vitest
+      run: mise run repo:hook:vitest -- {staged_files}

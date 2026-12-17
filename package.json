@@ -1,0 +1,68 @@
+{
+  "name": "roadmap",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "wrangler types worker/worker-configuration.d.ts >/dev/null && vitest run && vitest run --config vitest.ui.config.ts && vitest run --config vitest.build.config.ts",
+    "typecheck": "wrangler types worker/worker-configuration.d.ts >/dev/null && tsc -b",
+    "lint": "biome check .",
+    "fix": "biome check --write .",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local && wrangler d1 migrations apply AUTH_DB --local",
+    "db:seed:local": "wrangler d1 execute DB --local --file sample/seed.sql",
+    "deploy": "vite build && wrangler d1 migrations apply DB --remote && wrangler d1 migrations apply AUTH_DB --remote && wrangler deploy",
+    "cf-typegen": "wrangler types worker/worker-configuration.d.ts"
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "^1.4.2",
+    "@modelcontextprotocol/server": "2.4.0",
+    "clsx": "^2.1.1",
+    "hono": "^5.0.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "^3.7.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@cloudflare/vite-plugin": "^1.72.2",
+    "@cloudflare/vitest-plugin": "^1.11.3",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "happy-dom": "^21.0.4",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.173.1"
+  },
+  "cloudflare": {
+    "bindings": {
+      "GITHUB_CLIENT_ID": {
+        "description": "自分で作った本番用の GitHub App（または OAuth App） の Client ID。README のデプロイ手順を参照。"
+      },
+      "GITHUB_CLIENT_SECRET": {
+        "description": "同じ GitHub App（または OAuth App） の Client secret。リポジトリに保存しないでください。"
+      },
+      "COOKIE_SECRET": {
+        "description": "セッション署名用の新しい乱数。openssl rand -base64 32 で生成し、ほかの環境と共有しないでください。"
+      },
+      "ALLOWED_GITHUB_LOGINS": {
+        "description": "許可する利用者を login:数値の GitHub id でカンマ区切り。先頭が管理者。id は https://api.github.com/users/<login> で確認。空または不正な形式なら誰もサインインできません。dev:0 は本番で使わないでください。"
+      },
+      "DEV_LOGIN": {
+        "description": "本番では必ず空にしてください。localhost 専用の開発用ログインです。"
+      },
+      "TIME_ZONE": {
+        "description": "完了日の基準になる IANA の時間帯。例: UTC、Asia/Tokyo。"
+      }
+    }
+  }
+}

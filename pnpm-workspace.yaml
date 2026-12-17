@@ -1,0 +1,7 @@
+allowBuilds:
+  esbuild: true
+  workerd: true
+  # 使わない（MCP の依存が引く polyfill の postinstall）
+  core-js-pure: false
+minimumReleaseAgeExclude:
+  - '@cloudflare/vite-plugin@1.72.2'

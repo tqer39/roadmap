@@ -1,0 +1,226 @@
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPOSITORY = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def runner(tmp_path):
+    mise = shutil.which("mise")
+    assert mise, "mise のタスクを検証するには mise が必要です"
+    source = (REPOSITORY / ".standards/mise.project.toml").read_text()
+    # 実際のタスク定義を使い、ツールの取得だけを偽のコマンドへ置き換える。
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "mise.toml").write_text(source[source.index("[tasks.") :])
+    (project / ".dev.vars.example").write_text("DEV_LOGIN=fake-dev\n")
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for tool in ("uv", "pnpm", "lefthook"):
+        file = tools / tool
+        file.write_text(
+            f"#!{sys.executable}\n"
+            "import json,os,sys\n"
+            "from pathlib import Path\n"
+            "call = [Path(sys.argv[0]).name, *sys.argv[1:]]\n"
+            "Path(os.environ['CWD_RECORD']).write_text(str(Path.cwd()))\n"
+            "with open(os.environ['TASK_CALLS'], 'a') as log:\n"
+            "    log.write(json.dumps(call) + '\\n')\n"
+            "if os.environ.get('PROBE_IO'):\n"
+            "    io = {'stdin_tty': sys.stdin.isatty(), 'stdout_tty': sys.stdout.isatty(), 'input': '' if sys.stdin.isatty() else sys.stdin.read()}\n"
+            "    Path(os.environ['IO_RECORD']).write_text(json.dumps(io))\n"
+            "    print('IO:' + json.dumps(io))\n"
+            "sys.exit(17 if os.environ.get('FAIL_CALL') == json.dumps(call) else 0)\n"
+        )
+        file.chmod(0o755)
+    env = {key: value for key, value in os.environ.items() if not key.startswith("MISE_")}
+    env.update(
+        PATH=str(tools) + os.pathsep + env["PATH"],
+        TASK_CALLS=str(tmp_path / "calls.jsonl"),
+        IO_RECORD=str(project / "io.json"),
+        CWD_RECORD=str(project / "cwd.txt"),
+        MISE_CONFIG_DIR=str(tmp_path / "config"),
+        MISE_SYSTEM_CONFIG_DIR=str(tmp_path / "system"),
+        MISE_GLOBAL_CONFIG_FILE=str(tmp_path / "global.toml"),
+        MISE_DATA_DIR=str(tmp_path / "data"),
+        MISE_CACHE_DIR=str(tmp_path / "cache"),
+        MISE_STATE_DIR=str(tmp_path / "state"),
+        MISE_TRUSTED_CONFIG_PATHS=str(project),
+    )
+
+    def invoke(task, *args, failure=None, input_text=None, terminal=False, cwd=None):
+        options = dict(env)
+        if failure:
+            options["FAIL_CALL"] = json.dumps(failure)
+        command = [mise, "run", task, "--", *args]
+        if input_text is not None or terminal:
+            options["PROBE_IO"] = "1"
+        if terminal:
+            master, slave = os.openpty()
+            try:
+                result = subprocess.run(
+                    command,
+                    cwd=project,
+                    env=options,
+                    stdin=slave,
+                    stdout=slave,
+                    stderr=slave,
+                    timeout=30,
+                )
+            finally:
+                os.close(slave)
+                os.close(master)
+            result.stdout = ""
+            result.stderr = ""
+            return result
+        return subprocess.run(
+            command,
+            cwd=cwd or project,
+            env=options,
+            capture_output=True,
+            text=True,
+            input=input_text,
+            timeout=30,
+        )
+
+    def calls():
+        return [json.loads(line) for line in Path(env["TASK_CALLS"]).read_text().splitlines()]
+
+    return project, invoke, calls
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_dev_prepares_database_in_order_and_stops_on_failure(runner, fail):
+    _, invoke, calls = runner
+    migrate = ["pnpm", "run", "db:migrate:local"]
+    result = invoke("repo:dev", failure=migrate if fail else None)
+    if fail:
+        assert result.returncode != 0
+        assert calls() == [migrate]
+    else:
+        assert result.returncode == 0, result.stderr
+        assert calls() == [
+            migrate,
+            ["pnpm", "run", "db:seed:local"],
+            ["pnpm", "dev"],
+        ]
+
+
+def test_setup_creates_private_config_and_preserves_it_on_rerun(runner):
+    project, invoke, calls = runner
+    result = invoke("repo:setup")
+    assert result.returncode == 0, result.stderr
+    config = project / ".dev.vars"
+    assert config.read_text() == "DEV_LOGIN=fake-dev\n"
+    assert config.stat().st_mode & 0o777 == 0o600
+    config.write_text("DEV_LOGIN=fake-preserved\n")
+    assert invoke("repo:setup").returncode == 0
+    assert config.read_text() == "DEV_LOGIN=fake-preserved\n"
+    assert (
+        calls()
+        == [
+            ["uv", "sync", "--locked"],
+            ["pnpm", "install", "--frozen-lockfile"],
+            ["lefthook", "install"],
+        ]
+        * 2
+    )
+
+
+@pytest.mark.parametrize(
+    "task,command,args",
+    [
+        (
+            "repo:migrate:sql",
+            ["uv", "run", "--locked", "roadmap", "migrate", "sql"],
+            ["snap with space", "$(touch injected); `touch injected`"],
+        ),
+        (
+            "repo:maintenance",
+            ["uv", "run", "--locked", "roadmap", "admin", "maintenance"],
+            ["close", "--work-id", "fake-work"],
+        ),
+        (
+            "repo:secrets:sync",
+            ["uv", "run", "--locked", "python", "scripts/secrets-sync"],
+            ["--stage", "cloudflare"],
+        ),
+        (
+            "repo:public:check",
+            ["uv", "run", "--locked", "python", "scripts/check_public.py"],
+            ["--directory", "folder with space"],
+        ),
+    ],
+)
+def test_task_forwards_arguments_without_shell_interpretation(runner, task, command, args):
+    project, invoke, calls = runner
+    result = invoke(task, *args)
+    assert result.returncode == 0, result.stderr
+    assert calls() == [[*command, *args]]
+    assert not (project / "injected").exists()
+
+
+def test_hook_preserves_selector_separator_and_filename(runner):
+    _, invoke, calls = runner
+    result = invoke("repo:hook:check-json", "file with space.json")
+    assert result.returncode == 0, result.stderr
+    assert calls() == [
+        [
+            "uv",
+            "run",
+            "--script",
+            "scripts/select_files.py",
+            "--types",
+            "json",
+            "--",
+            "uvx",
+            "--from",
+            "pre-commit-hooks==6.0.0",
+            "check-json",
+            "--",
+            "file with space.json",
+        ]
+    ]
+
+
+@pytest.mark.parametrize("task", ["repo:wrangler", "repo:deploy", "repo:token:save"])
+@pytest.mark.parametrize("terminal", [False, True])
+def test_interactive_tasks_preserve_stdin_and_terminal(runner, task, terminal):
+    project, invoke, _ = runner
+    result = invoke(task, input_text=None if terminal else "fake-input\n", terminal=terminal)
+    assert result.returncode == 0, result.stderr
+    observed = json.loads((project / "io.json").read_text())
+    if not terminal:
+        assert "IO:" in result.stdout, result.stdout
+        assert json.loads(result.stdout.split("IO:", 1)[1]) == observed
+    assert observed == {
+        "stdin_tty": terminal,
+        "stdout_tty": terminal,
+        "input": "" if terminal else "fake-input\n",
+    }
+
+
+@pytest.mark.parametrize(
+    "task,args",
+    [
+        ("repo:migrate:freeze", []),
+        ("repo:migrate:source", ["yaml"]),
+        ("repo:migrate:check-sql", ["snapshot", "import.sql"]),
+        ("repo:roadmap", ["show", "T-1"]),
+        ("repo:maintenance", ["status"]),
+    ],
+)
+def test_inherited_tasks_keep_target_checkout_directory(runner, task, args):
+    project, invoke, _ = runner
+    checkout = project / "old-checkout"
+    checkout.mkdir()
+    # タスク定義がない古い checkout が、親の定義を継承する場合を再現する。
+    result = invoke(task, *args, cwd=checkout)
+    assert result.returncode == 0, result.stderr
+    assert Path((project / "cwd.txt").read_text()).resolve() == checkout.resolve()

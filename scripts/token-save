@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""個人用トークンを macOS の隠し入力からキーチェーンへ登録する。"""
+
+import argparse
+import subprocess
+import sys
+
+from roadmap.api import api_origin
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("api_url", help="API のオリジン（HTTPS、手元だけ localhost の HTTP）")
+    args = parser.parse_args()
+    url = api_origin(args.api_url)
+    if sys.platform != "darwin":
+        parser.exit(1, "このタスクは macOS のキーチェーン専用です。\n")
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        parser.exit(1, "対話端末で実行し、隠し入力にトークンを貼り付けてください。\n")
+    print(
+        "password 欄に貼り付けてください（入力は表示されません）。既存の登録は更新します。",
+        flush=True,
+    )
+    try:
+        # -w を末尾に置くと security 自身が隠し入力を行う。Python は値を受け取らない。
+        result = subprocess.run(
+            ["security", "add-generic-password", "-U", "-s", "roadmap", "-a", url, "-w"],
+            check=False,
+        )
+    except OSError:
+        parser.exit(1, "キーチェーンの登録コマンドを起動できませんでした。\n")
+    if result.returncode:
+        parser.exit(1, "キーチェーンへ登録できませんでした。\n")
+    print(
+        "キーチェーンへ登録しました。有効性は未確認です。CLI の読み取りで接続を確かめてください。"
+    )
+    print("確認後、クリップボードのトークンも消してください。")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,314 @@
+[tools]
+python = "3.13.18"
+uv = "0.13.8"
+node = "24.24.0"
+pnpm = "12.18.0"
+terraform = "1.17.3"
+# Git のフック。lefthook.yml を読む
+lefthook = "2.3.2"
+# 公開前の秘密の検査（全 OS 共通）
+gitleaks = "8.30.1"
+# standards:check は PATH の dev-standards を呼ぶ。.standards/lock.json の版と揃える。
+"go:github.com/tqer39/dev-standards/cmd/dev-standards" = "0.4.52"
+
+[tasks."repo:bootstrap"]
+description = "Python と Node.js の依存をロックどおりに入れる"
+run = ["uv sync --locked", "pnpm install --frozen-lockfile"]
+
+[tasks."repo:lint"]
+description = "Python の lint と YAML の検証、TypeScript の lint と型検査"
+run = [
+  "uv run --locked ruff check",
+  "uv run --locked python scripts/validate_sample.py",
+  { task = "repo:lint:web" },
+  { task = "repo:typecheck" },
+  { task = "repo:infra:check" },
+]
+
+[tasks."repo:format"]
+description = "Python と TypeScript を整形する"
+run = ["uv run --locked ruff format", { task = "repo:format:web" }]
+
+[tasks."repo:format:check"]
+description = "Python と TypeScript の整形を確かめる"
+run = ["uv run --locked ruff format --check", "pnpm exec biome format ."]
+
+[tasks."repo:test"]
+description = "Python と TypeScript のテスト"
+run = ["uv run --locked pytest -q", { task = "repo:test:web" }]
+
+[tasks."repo:build"]
+description = "画面を Vite で組み立てる"
+run = "pnpm build"
+
+[tasks."repo:setup"]
+description = "依存と開発用の設定を用意し Git フックを入れる"
+run = [
+  { task = "repo:bootstrap" },
+  "test -f .dev.vars || install -m 600 .dev.vars.example .dev.vars",
+  { task = "repo:hooks:install" },
+]
+
+[tasks."repo:dev"]
+# 対話の入力と TTY を、元のコマンドへ直接渡す。
+raw = true
+description = "手元の D1 と架空のサンプルで起動する"
+run = [
+  { task = "repo:db:migrate:local" },
+  { task = "repo:db:seed:local" },
+  "pnpm dev",
+]
+
+[tasks."repo:roadmap"]
+# 親の設定を継承しても、操作の対象は実行元の checkout にする。
+dir = "{{ cwd }}"
+description = "タスク管理の CLI（追加の引数はそのまま渡す）"
+run = "uv run --locked roadmap"
+
+[tasks."repo:token:save"]
+raw = true
+description = "個人用トークンを隠し入力で macOS のキーチェーンへ登録・更新する"
+run = "uv run --locked python scripts/token-save"
+
+[tasks."repo:wrangler"]
+# 対話の入力と TTY を、元のコマンドへ直接渡す。
+raw = true
+description = "Cloudflare の CLI（本番を変える操作は明示して実行する）"
+run = "uv run --locked python scripts/secrets-sync --exec --stage cloudflare pnpm exec wrangler"
+
+[tasks."repo:secrets:sync"]
+description = "1Password の値をキーチェーンへ同期する（オーナーが明示して実行する）"
+run = "uv run --locked python scripts/secrets-sync"
+
+[tasks."repo:wrangler:local"]
+description = "資格情報を読まずに手元の D1 のリハーサルを行う（--local を指定する）"
+run = "pnpm exec wrangler"
+
+[tasks."repo:public:check"]
+description = "公開前の検査（--commit などを指定する）"
+run = "uv run --locked python scripts/check_public.py"
+
+[tasks."repo:files:select"]
+description = "フックの対象ファイルを既存の規則で選ぶ"
+run = "uv run --script scripts/select_files.py"
+
+[tasks."repo:hooks:install"]
+description = "Git のフックを入れる"
+run = "lefthook install"
+
+[tasks."repo:hooks:check"]
+description = "Git の pre-commit を実行する（--all-files で全ファイル）"
+run = "lefthook run pre-commit"
+
+[tasks."repo:maintenance"]
+# 親の設定を継承しても、操作の対象は実行元の checkout にする。
+dir = "{{ cwd }}"
+description = "API の保守モードを操作する（管理者用）"
+run = "uv run --locked roadmap admin maintenance"
+
+[tasks."repo:dev:server"]
+# 対話の入力と TTY を、元のコマンドへ直接渡す。
+raw = true
+description = "Vite の開発サーバーだけを起動する"
+run = "pnpm run dev"
+
+[tasks."repo:preview"]
+# 対話の入力と TTY を、元のコマンドへ直接渡す。
+raw = true
+description = "ビルドした画面を手元で確認する"
+run = "pnpm run preview"
+
+[tasks."repo:test:web"]
+description = "Worker と画面のテストを実行する"
+run = "pnpm run test"
+
+[tasks."repo:typecheck"]
+description = "Worker と画面の型を検査する"
+run = "pnpm run typecheck"
+
+[tasks."repo:lint:web"]
+description = "TypeScript を検査する"
+run = "pnpm run lint"
+
+[tasks."repo:format:web"]
+description = "TypeScript を整形する"
+run = "pnpm run fix"
+
+[tasks."repo:db:migrate:local"]
+description = "手元の両方の D1 に表を作る"
+run = "pnpm run db:migrate:local"
+
+[tasks."repo:db:seed:local"]
+description = "手元の D1 にサンプルを入れる"
+run = "pnpm run db:seed:local"
+
+[tasks."repo:deploy"]
+# 対話の入力と TTY を、元のコマンドへ直接渡す。
+raw = true
+description = "ビルドと本番の両方の D1 の移行後にデプロイする"
+run = "uv run --locked python scripts/secrets-sync --exec --stage cloudflare pnpm run deploy"
+
+[tasks."repo:infra:check"]
+description = "Terraform の整形・検証・モックのテスト（資格情報も state も使わない）"
+run = [
+  "terraform -chdir=infra/cloudflare fmt -check -recursive",
+  "terraform -chdir=infra/cloudflare init -backend=false -lockfile=readonly -input=false",
+  "terraform -chdir=infra/cloudflare validate",
+  "terraform -chdir=infra/cloudflare test",
+]
+
+[tasks."repo:infra:lock"]
+description = "Terraform プロバイダの lockfile を macOS と Linux 向けに更新する"
+run = "terraform -chdir=infra/cloudflare providers lock -platform=darwin_arm64 -platform=linux_amd64"
+
+[tasks."repo:infra:format"]
+description = "Terraform を整形する"
+run = "terraform -chdir=infra/cloudflare fmt -recursive"
+
+[tasks."repo:infra:outputs"]
+description = "初期化済みの state から結び付けの照合用 ID を読む（AWS の認証は呼び出し元で用意する）"
+run = "terraform -chdir=infra/cloudflare output -json"
+
+[tasks."repo:hook:infra"]
+description = "infra の変更時に Terraform を検査する"
+run = "uv run --script scripts/select_files.py --no-filenames --files '^infra/|^(mise\\.toml|lefthook\\.yml|\\.standards/mise\\.project\\.toml)$' -- mise run repo:infra:check --"
+
+[tasks."repo:cf-typegen"]
+description = "Worker の型を生成する"
+run = "pnpm run cf-typegen"
+
+[tasks."repo:migrate:snapshot"]
+# 親の設定を継承しても、操作の対象は実行元の checkout にする。
+dir = "{{ cwd }}"
+description = "移行: snapshot（必要な引数を続ける）"
+run = "uv run --locked roadmap migrate snapshot"
+
+[tasks."repo:migrate:verify-snapshot"]
+# 親の設定を継承しても、操作の対象は実行元の checkout にする。
+dir = "{{ cwd }}"
+description = "移行: verify-snapshot（必要な引数を続ける）"
+run = "uv run --locked roadmap migrate verify-snapshot"
+
+[tasks."repo:migrate:sql"]
+# 親の設定を継承しても、操作の対象は実行元の checkout にする。
+dir = "{{ cwd }}"
+description = "移行: sql（必要な引数を続ける）"
+run = "uv run --locked roadmap migrate sql"
+
+[tasks."repo:migrate:check-sql"]
+# 相対パスと検査の版は、実行元の checkout に揃える。
+dir = "{{ cwd }}"
+description = "移行 SQL を外部キー有効・遅延なし・1 文ずつで検査する"
+run = "uv run --locked python scripts/check_migration_sql.py"
+
+[tasks."repo:migrate:counts"]
+# 親の設定を継承しても、操作の対象は実行元の checkout にする。
+dir = "{{ cwd }}"
+description = "移行: counts（必要な引数を続ける）"
+run = "uv run --locked roadmap migrate counts"
+
+[tasks."repo:migrate:export"]
+# 親の設定を継承しても、操作の対象は実行元の checkout にする。
+dir = "{{ cwd }}"
+description = "移行: export（必要な引数を続ける）"
+run = "uv run --locked roadmap migrate export"
+
+[tasks."repo:migrate:compare"]
+# 親の設定を継承しても、操作の対象は実行元の checkout にする。
+dir = "{{ cwd }}"
+description = "移行: compare（必要な引数を続ける）"
+run = "uv run --locked roadmap migrate compare"
+
+[tasks."repo:migrate:freeze"]
+# 親の設定を継承しても、操作の対象は実行元の checkout にする。
+dir = "{{ cwd }}"
+description = "移行: freeze（必要な引数を続ける）"
+run = "uv run --locked roadmap migrate freeze"
+
+[tasks."repo:migrate:unfreeze"]
+# 親の設定を継承しても、操作の対象は実行元の checkout にする。
+dir = "{{ cwd }}"
+description = "移行: unfreeze（必要な引数を続ける）"
+run = "uv run --locked roadmap migrate unfreeze"
+
+[tasks."repo:migrate:source"]
+# 親の設定を継承しても、操作の対象は実行元の checkout にする。
+dir = "{{ cwd }}"
+description = "移行: source（必要な引数を続ける）"
+run = "uv run --locked roadmap migrate source"
+
+# 自動整形で書き換えたものは、ruff 以外は自動で stage しない。
+[tasks."repo:hook:check-added-large-files"]
+description = "コミット前の検査: check-added-large-files"
+run = "uv run --script scripts/select_files.py -- uvx --from pre-commit-hooks==6.0.0 check-added-large-files --maxkb=512 --"
+
+[tasks."repo:hook:check-json"]
+description = "コミット前の検査: check-json"
+run = "uv run --script scripts/select_files.py --types json -- uvx --from pre-commit-hooks==6.0.0 check-json --"
+
+[tasks."repo:hook:check-yaml"]
+description = "コミット前の検査: check-yaml"
+run = "uv run --script scripts/select_files.py --types yaml -- uvx --from pre-commit-hooks==6.0.0 check-yaml --"
+
+[tasks."repo:hook:detect-private-key"]
+description = "コミット前の検査: detect-private-key"
+run = "uv run --script scripts/select_files.py --types text -- uvx --from pre-commit-hooks==6.0.0 detect-private-key --"
+
+[tasks."repo:hook:end-of-file-fixer"]
+description = "コミット前の検査: end-of-file-fixer"
+run = "uv run --script scripts/select_files.py --types text -- uvx --from pre-commit-hooks==6.0.0 end-of-file-fixer --"
+
+# 生成される .gitignore の Icon\r\r を保持し、standards:check と競合させない。
+[tasks."repo:hook:mixed-line-ending"]
+description = "コミット前の検査: mixed-line-ending"
+run = "uv run --script scripts/select_files.py --types text --exclude '^(\\.gitignore|\\.standards/vendor/gitignore/)' -- uvx --from pre-commit-hooks==6.0.0 mixed-line-ending --fix=lf --"
+
+[tasks."repo:hook:trailing-whitespace"]
+description = "コミット前の検査: trailing-whitespace"
+run = "uv run --script scripts/select_files.py --types text --exclude '^(notes/|\\.gitignore|\\.standards/vendor/gitignore/)' -- uvx --from pre-commit-hooks==6.0.0 trailing-whitespace-fixer --"
+
+# 拡張子のない Python も選ぶため、lefthook の glob / stage_fixed は使わない。
+# select_files.py が選んだ、すでに stage 済みのファイルだけを書き換え後に stage する。
+[tasks."repo:hook:ruff-check"]
+description = "コミット前の検査: ruff-check"
+run = "uv run --script scripts/select_files.py --types python --stage-fixed -- uv run ruff check --fix --"
+
+[tasks."repo:hook:ruff-format"]
+description = "コミット前の検査: ruff-format"
+run = "uv run --script scripts/select_files.py --types python --stage-fixed -- uv run ruff format --"
+
+# index を変える ruff の後に置き、コミットに入る最終内容を検査する。
+[tasks."repo:hook:public-check"]
+description = "コミット前の検査: public-check"
+run = "uv run python scripts/check_public.py --staged"
+
+[tasks."repo:hook:roadmap-validate"]
+description = "コミット前の検査: roadmap-validate"
+run = "uv run --script scripts/select_files.py --no-filenames --files '^(sample|schema|migrations/data|src/roadmap)/|^scripts/validate_sample\\.py$' -- uv run python scripts/validate_sample.py --"
+
+[tasks."repo:hook:pytest"]
+description = "コミット前の検査: pytest"
+run = "uv run --script scripts/select_files.py --no-filenames --files '^(\\.standards/mise\\.project\\.toml|mise\\.toml|lefthook\\.yml)$|^(src|tests|schema|scripts|migrations|infra)/|^vite\\.config\\.ts$' -- uv run pytest -q --"
+
+[tasks."repo:hook:biome"]
+description = "コミット前の検査: biome"
+run = "uv run --script scripts/select_files.py --files '^(worker|web|shared)/|^[^/]+\\.(ts|json|jsonc)$' -- pnpm exec biome check --no-errors-on-unmatched --"
+
+[tasks."repo:hook:typecheck"]
+description = "コミット前の検査: typecheck"
+run = "uv run --script scripts/select_files.py --no-filenames --files '^(\\.standards/mise\\.project\\.toml|mise\\.toml|lefthook\\.yml)$|^(worker|web|shared)/|^[^/]+\\.(ts|json|jsonc)$' -- pnpm typecheck --"
+
+[tasks."repo:hook:vitest"]
+description = "コミット前の検査: vitest"
+run = "uv run --script scripts/select_files.py --no-filenames --files '^(\\.standards/mise\\.project\\.toml|mise\\.toml|lefthook\\.yml)$|^(worker|web|shared|migrations|sample)/|^[^/]+\\.(ts|json|jsonc)$' -- pnpm test --"
+
+[env]
+WRANGLER_HIDE_BANNER = "true"
+
+[settings]
+# lint と test が同じ Worker の型を生成するため、標準の check の依存を並行させない。
+jobs = 1
+
+# Generated by dev-standards; edit .standards/mise.project.toml.
+[task_config]
+includes = ["mise-tasks", ".mise/tasks", ".config/mise/tasks", ".standards/tasks.project.toml", ".standards/tasks.standards.toml"]
