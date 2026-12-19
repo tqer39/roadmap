@@ -86,30 +86,26 @@ def check_commit(root: Path, revision: str, lines: list[str] | None) -> int:
         git("-C", str(checkout), "checkout", "--quiet", "--detach", commit)
         home = base / "home"
         home.mkdir()
-        build_env = {
-            key: value
-            for key, value in os.environ.items()
-            if not key.startswith(
-                (
-                    "GIT_",
-                    "MISE_",
-                    "__MISE_",
-                    "COREPACK_",
-                    "PNPM_",
-                    "NPM_",
-                    "npm_",
-                    "CLOUDFLARE_",
-                    "CF_",
-                    "ROADMAP_",
-                )
-            )
+        # 資格情報や言語ランタイムへの注入設定を列挙しきれないため、OS の基礎設定だけを許可する。
+        allowed = {
+            "PATH",
+            "TMPDIR",
+            "TMP",
+            "TEMP",
+            "SYSTEMROOT",
+            "SystemRoot",
+            "WINDIR",
+            "LANG",
+            "LC_ALL",
         }
+        build_env = {key: value for key, value in os.environ.items() if key in allowed}
         build_env.update(
             HOME=str(home),
             XDG_CONFIG_HOME=str(home / ".config"),
             XDG_DATA_HOME=str(home / ".local/share"),
             XDG_CACHE_HOME=str(home / ".cache"),
             XDG_STATE_HOME=str(home / ".local/state"),
+            CI="true",
             WRANGLER_SEND_METRICS="false",
         )
         # ビルドの診断にも値が入る可能性があるため、失敗時も出力を流さない。

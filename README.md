@@ -170,7 +170,8 @@ roadmap_mise_env="$(node scripts/mise-run.mjs --prepare)" && eval "$roadmap_mise
 この経路はボタンなどで Worker・2 つの D1・KV を作成済みの場合に使います。
 新規の資源がない状態では、移行を先に実行するこのコマンドでは初回配置できません。
 Cloudflare の認証を自分の環境で用意し、Worker の秘密値を設定した後、
-`mise run repo:deploy` を実行します。これは本番の両 DB のマイグレーションとデプロイを行います。
+`mise run repo:deploy:cloudflare` を実行します。これは用意した認証を使い、両 DB のマイグレーションとデプロイを行います。
+`repo:deploy` は macOS キーチェーンへ秘密値を同期済みの運用専用タスクです。一般の更新手順では使いません。
 既存資源を使う場合は、自分の binding の ID を git 管理外の Wrangler 設定へ渡してください。
 Vite の `cloudflare({ configPath: ... })` と Wrangler の `--config` で同じ設定を指定し、
 ビルド・移行・デプロイの Worker 名と binding が一致することを確認します。
@@ -273,6 +274,8 @@ mise run repo:public:check -- --terms-file /private/terms.txt --commit <検査�
 
 `--tracked` は作業ツリーでなく index 全体を検査するので、対象の変更を先にステージします。
 `--commit` は指定コミットの全ファイルと、その SHA から作る隔離ビルドの配布物を検査します。
+隔離ビルドには OS の基礎設定だけを引き継ぎ、資格情報や `NODE_OPTIONS` は渡しません。
+依存の取得先へ直接接続できる環境が必要です。認証付きプロキシや独自 CA の設定は自動で引き継ぎません。
 実データを含むファイルや履歴を公開しないでください。
 架空の語で成功しても、実際の語の除去を証明しません。画像・符号化や圧縮された情報・コミットの作者とメッセージも別に確認します。
 詳しい公開の境界は [設計書 8 章](docs/design/agents-realtime-db.md#8-public-にできる形にする) を参照してください。

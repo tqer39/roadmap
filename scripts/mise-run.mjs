@@ -65,7 +65,10 @@ const env = {
   ...process.env,
   PATH: `${dirname(binary)}${delimiter}${process.env.PATH ?? ""}`,
   MISE_ENABLE_TOOLS: "node,pnpm",
-  PNPM_HOME: join(cache, "pnpm"),
+  PNPM_HOME: process.env.PNPM_HOME || join(cache, "pnpm"),
+  MISE_CONFIG_DIR: join(cache, "config"),
+  MISE_DATA_DIR: join(cache, "data"),
+  MISE_CACHE_DIR: join(cache, "tools"),
   MISE_STATE_DIR: state,
 };
 let handedOff = false;
@@ -84,9 +87,15 @@ try {
   }
   if (prepare && !process.exitCode) {
     const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
-    const lines = ["PATH", "MISE_ENABLE_TOOLS", "PNPM_HOME", "MISE_STATE_DIR"].map(
-      (key) => `export ${key}=${quote(env[key])}`,
-    );
+    const lines = [
+      "PATH",
+      "MISE_ENABLE_TOOLS",
+      "PNPM_HOME",
+      "MISE_CONFIG_DIR",
+      "MISE_DATA_DIR",
+      "MISE_CACHE_DIR",
+      "MISE_STATE_DIR",
+    ].map((key) => `export ${key}=${quote(env[key])}`);
     lines.push(`trap 'rm -rf -- "$MISE_STATE_DIR"' EXIT`, `cd ${quote(root)}`);
     console.log(lines.join("\n"));
     handedOff = true;

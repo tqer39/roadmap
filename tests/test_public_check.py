@@ -1,5 +1,6 @@
 """公開前の検査を架空の語とダミーの秘密だけで確かめる。"""
 
+import json
 import os
 import shlex
 import subprocess
@@ -81,31 +82,40 @@ def isolated_build(tmp_path, monkeypatch):
     commands = tmp_path / "bin"
     commands.mkdir()
     pnpm = commands / "pnpm"
+    record = tmp_path / "build-record"
+    settings = tmp_path / "build-env.json"
+    settings.write_text("{}")
     pnpm.write_text(
         f"#!{sys.executable}\n"
-        "import os, pathlib, subprocess, sys\n"
-        "assert pathlib.Path.home() != pathlib.Path(os.environ['CALLER_HOME'])\n"
-        "assert 'CLOUDFLARE_API_TOKEN' not in os.environ\n"
+        "import json, os, pathlib, subprocess, sys\n"
+        f"settings = json.loads(pathlib.Path({str(settings)!r}).read_text())\n"
+        f"assert pathlib.Path.home() != pathlib.Path({str(Path.home())!r})\n"
+        "assert not {'CLOUDFLARE_API_TOKEN', 'GH_TOKEN', 'OP_SERVICE_ACCOUNT_TOKEN', 'AWS_SECRET_ACCESS_KEY', 'NODE_OPTIONS', 'UNLISTED_FAKE_SECRET'} & os.environ.keys()\n"
         "if sys.argv[1:] == ['install', '--frozen-lockfile']:\n"
         "    sys.exit(0)\n"
         "assert sys.argv[1:] == ['build']\n"
         "assert not pathlib.Path('untracked.txt').exists()\n"
         "assert not pathlib.Path('dist/client').exists()\n"
         "sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()\n"
-        "pathlib.Path(os.environ['BUILD_RECORD']).write_text(sha + '\\n' + str(pathlib.Path.cwd()))\n"
-        "if os.environ.get('BUILD_FAIL'):\n"
-        "    print(os.environ['BUILD_WORD'], file=sys.stderr)\n"
+        f"pathlib.Path({str(record)!r}).write_text(sha + '\\n' + str(pathlib.Path.cwd()))\n"
+        "if settings.get('fail'):\n"
+        "    print(settings['word'], file=sys.stderr)\n"
         "    sys.exit(1)\n"
         "pathlib.Path('dist/client').mkdir(parents=True)\n"
         "pathlib.Path('dist/client/app.js').write_text(\n"
-        "    os.environ.get('BUILD_WORD', pathlib.Path('build.txt').read_text()))\n"
+        "    settings.get('word', pathlib.Path('build.txt').read_text()))\n"
     )
     pnpm.chmod(0o755)
     monkeypatch.setenv("PATH", str(commands) + os.pathsep + os.environ["PATH"])
-    record = tmp_path / "build-record"
-    monkeypatch.setenv("BUILD_RECORD", str(record))
-    monkeypatch.setenv("CALLER_HOME", str(Path.home()))
-    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "fake-do-not-use")
+    for key in (
+        "CLOUDFLARE_API_TOKEN",
+        "GH_TOKEN",
+        "OP_SERVICE_ACCOUNT_TOKEN",
+        "AWS_SECRET_ACCESS_KEY",
+        "NODE_OPTIONS",
+        "UNLISTED_FAKE_SECRET",
+    ):
+        monkeypatch.setenv(key, "fake-do-not-use")
     terms = tmp_path / "terms.txt"
     terms.write_text("架空の非公開語\n")
     return terms, record
@@ -152,9 +162,9 @@ def test_commit_rejects_private_bundle_and_build_failure(
     terms, record = isolated_build
     stage(repository, "build.txt", "安全な内容")
     revision = commit(repository)
-    monkeypatch.setenv("BUILD_WORD", "架空の非公開語")
-    if build_fail:
-        monkeypatch.setenv("BUILD_FAIL", "1")
+    (record.parent / "build-env.json").write_text(
+        json.dumps({"word": "架空の非公開語", "fail": build_fail})
+    )
     result = run_check(repository, "--commit", revision, terms=terms)
     assert result.returncode == 1
     assert "架空の非公開語" not in result.stdout + result.stderr

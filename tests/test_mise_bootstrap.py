@@ -16,6 +16,9 @@ if [ "$1" = "--version" ]; then
   echo '2026.12.8 fake'
 else
   printf '%s\\n' "$@" "tools=$MISE_ENABLE_TOOLS" "path=${PATH%%:*}" "state=$MISE_STATE_DIR" >> "$CALLS_FILE"
+  if [ -n "$DETAILS_FILE" ]; then
+    printf '%s\\n' "$PNPM_HOME" "$MISE_CONFIG_DIR" "$MISE_DATA_DIR" "$MISE_CACHE_DIR" >> "$DETAILS_FILE"
+  fi
   if [ "$1" = "run" ]; then exit "${FAKE_EXIT:-0}"; fi
 fi
 """
@@ -249,3 +252,38 @@ def test_initial_deploy_requires_both_commands_before_submit_and_separates_varia
     assert "実行時 vars や秘密値の欄とは別" in section
     assert "packageManager" in section and "12.18.0" in section
     assert "両コマンド欄を先に保存し、その後にビルド変数を設定" in section
+
+
+@pytest.mark.parametrize("prepare", [False, True])
+@pytest.mark.parametrize("existing_home", [False, True])
+def test_bootstrap_preserves_pnpm_home_and_separates_mise_directories(
+    bootstrap, prepare, existing_home
+):
+    root, commands, _, run = bootstrap
+    details = commands.parent / "details"
+    inherited = commands.parent / "existing-pnpm"
+    result = run(
+        "--prepare" if prepare else "repo:build",
+        DETAILS_FILE=str(details),
+        PNPM_HOME=str(inherited) if existing_home else "",
+        MISE_CONFIG_DIR=str(commands.parent / "user-config"),
+        MISE_DATA_DIR=str(commands.parent / "user-data"),
+        MISE_CACHE_DIR=str(commands.parent / "user-cache"),
+    )
+    assert result.returncode == 0, result.stderr
+    cache = commands.parent / "cache/roadmap-mise"
+    expected = [str(inherited if existing_home else cache / "pnpm")]
+    expected += [str(cache / name) for name in ("config", "data", "tools")]
+    lines = details.read_text().splitlines()
+    assert lines == expected * (1 if prepare else 2)
+    if prepare:
+        # --prepare の出力を経由しても、同じ隔離先が後続の mise に渡る。
+        executed = subprocess.run(
+            ["/bin/sh", "-c", result.stdout + "\nmise run repo:build"],
+            env={"CALLS_FILE": str(commands.parent / "calls.txt"), "DETAILS_FILE": str(details)},
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert executed.returncode == 0, executed.stderr
+        assert details.read_text().splitlines() == expected * 2
