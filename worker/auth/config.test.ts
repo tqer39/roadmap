@@ -61,6 +61,25 @@ describe("公開先の認証設定", () => {
     expect(await rows("SELECT * FROM events")).toEqual(before);
   });
 
+  it.each([
+    { GITHUB_OAUTH_URL: "https://evil.example" },
+    { GITHUB_API_URL: "https://evil.example/api" },
+    { GITHUB_OAUTH_URL: "http://github.com" },
+    { GITHUB_OAUTH_URL: "not a url" },
+    { GITHUB_OAUTH_URL: "https://github.com.evil.example" },
+  ])("公開先で GitHub の接続先の上書きを拒否する（%o）", async (vars) => {
+    const response = await send("/login", vars);
+    expect(response.status).toBe(503);
+    expect(await response.text()).toContain("GITHUB_OAUTH_URL");
+  });
+
+  it.each([
+    { GITHUB_OAUTH_URL: "", GITHUB_API_URL: "" },
+    { GITHUB_OAUTH_URL: "https://github.com", GITHUB_API_URL: "https://api.github.com" },
+  ])("空や公式の宛先は拒否しない（%o）", async (vars) => {
+    expect((await send("/login", vars)).status).toBe(302);
+  });
+
   it.each([32, 43, 44, 64])("下限以上の %i 文字の鍵は拒否しない", async (length) => {
     const response = await send("/login", { COOKIE_SECRET: "k".repeat(length) });
     expect(response.status).toBe(302);
