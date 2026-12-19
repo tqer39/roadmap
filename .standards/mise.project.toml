@@ -1,3 +1,5 @@
+min_version = "2026.12.8"
+
 [tools]
 python = "3.13.18"
 uv = "0.13.8"
@@ -13,7 +15,7 @@ gitleaks = "8.30.1"
 
 [tasks."repo:bootstrap"]
 description = "Python と Node.js の依存をロックどおりに入れる"
-run = ["uv sync --locked", "pnpm install --frozen-lockfile"]
+run = ["uv sync --locked", { task = "repo:install:web" }]
 
 [tasks."repo:lint"]
 description = "Python の lint と YAML の検証、TypeScript の lint と型検査"
@@ -39,7 +41,7 @@ run = ["uv run --locked pytest -q", { task = "repo:test:web" }]
 
 [tasks."repo:build"]
 description = "画面を Vite で組み立てる"
-run = "pnpm build"
+run = "pnpm exec vite build"
 
 [tasks."repo:setup"]
 description = "依存と開発用の設定を用意し Git フックを入れる"
@@ -146,7 +148,7 @@ run = "pnpm run db:seed:local"
 # 対話の入力と TTY を、元のコマンドへ直接渡す。
 raw = true
 description = "ビルドと本番の両方の D1 の移行後にデプロイする"
-run = "uv run --locked python scripts/secrets-sync --exec --stage cloudflare pnpm run deploy"
+run = "uv run --locked python scripts/secrets-sync --exec --stage cloudflare mise run repo:deploy:cloudflare"
 
 [tasks."repo:infra:check"]
 description = "Terraform の整形・検証・モックのテスト（資格情報も state も使わない）"
@@ -292,7 +294,7 @@ run = "uv run --script scripts/select_files.py --no-filenames --files '^(\\.stan
 
 [tasks."repo:hook:biome"]
 description = "コミット前の検査: biome"
-run = "uv run --script scripts/select_files.py --files '^(worker|web|shared)/|^[^/]+\\.(ts|json|jsonc)$' -- pnpm exec biome check --no-errors-on-unmatched --"
+run = "uv run --script scripts/select_files.py --files '^(worker|web|shared)/|^scripts/mise-(run\\.mjs|release\\.json)$|^[^/]+\\.(ts|json|jsonc)$' -- pnpm exec biome check --no-errors-on-unmatched --"
 
 [tasks."repo:hook:typecheck"]
 description = "コミット前の検査: typecheck"
@@ -308,3 +310,27 @@ WRANGLER_HIDE_BANNER = "true"
 [settings]
 # lint と test が同じ Worker の型を生成するため、標準の check の依存を並行させない。
 jobs = 1
+
+[tasks."repo:deploy:cloudflare"]
+description = "Cloudflare の実行環境でビルド・両 D1 の移行・配置を行う"
+run = [{ task = "repo:build" }, { task = "repo:deploy:apply" }]
+
+[tasks."repo:deploy:apply"]
+description = "ビルド済みの両 D1 を移行し Worker を配置する"
+run = ["pnpm exec wrangler d1 migrations apply DB --remote", "pnpm exec wrangler d1 migrations apply AUTH_DB --remote", "pnpm exec wrangler deploy"]
+
+[tasks."repo:deploy:check"]
+description = "配置せずに Worker の生成物を検査する"
+run = "pnpm exec wrangler deploy --dry-run"
+
+[tasks."repo:cookie-secret:generate"]
+description = "新しい Cookie 署名鍵を生成する（値を秘密として保管する）"
+run = "node -e \"console.log(require('node:crypto').randomBytes(32).toString('base64'))\""
+
+[tasks."repo:tasks"]
+description = "利用できるタスクを一覧にする"
+run = "mise tasks ls"
+
+[tasks."repo:install:web"]
+description = "Node の依存を lockfile どおりに導入する"
+run = "pnpm install --frozen-lockfile"

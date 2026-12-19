@@ -27,6 +27,13 @@ def test_workers_builds_pnpm_is_pinned_to_local_and_actions_version():
     )
     assert package["packageManager"] == f"pnpm@{tools['pnpm']}"
     assert setup["with"]["version"] == tools["pnpm"]
+    release = json.loads((REPOSITORY / "scripts/mise-release.json").read_text(encoding="utf-8"))
+    assert (
+        tomllib.loads((REPOSITORY / ".standards/mise.project.toml").read_text(encoding="utf-8"))[
+            "min_version"
+        ]
+        == release["version"]
+    )
     documents = list(
         yaml.safe_load_all((REPOSITORY / "pnpm-lock.yaml").read_text(encoding="utf-8"))
     )
@@ -34,6 +41,20 @@ def test_workers_builds_pnpm_is_pinned_to_local_and_actions_version():
         "specifier": tools["pnpm"],
         "version": tools["pnpm"],
     }
+
+
+def test_actions_use_shared_mise_tasks_and_limit_credentials_to_apply():
+    workflow = yaml.safe_load(
+        (REPOSITORY / ".github/workflows/deploy.yml").read_text(encoding="utf-8")
+    )
+    steps = workflow["jobs"]["deploy"]["steps"]
+    build = next(step for step in steps if "mise run repo:build" in step.get("run", ""))
+    deploy = next(step for step in steps if "mise run repo:deploy:apply" in step.get("run", ""))
+    assert "mise run repo:install:web" in build["run"]
+    assert "CLOUDFLARE_API_TOKEN" not in build.get("env", {})
+    assert deploy["env"]["CLOUDFLARE_API_TOKEN"] == "${{ secrets.CLOUDFLARE_API_TOKEN }}"
+    assert deploy["env"]["CLOUDFLARE_ACCOUNT_ID"] == "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}"
+    assert steps.index(build) < steps.index(deploy)
 
 
 @pytest.mark.parametrize("unreviewed", [False, True])

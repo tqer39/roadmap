@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import shlex
@@ -138,6 +139,52 @@ def test_setup_creates_private_config_and_preserves_it_on_rerun(runner):
         ]
         * 2
     )
+
+
+def test_cloudflare_deploy_reuses_build_and_never_reads_local_credentials(runner):
+    _, invoke, calls = runner
+    result = invoke("repo:deploy:cloudflare")
+    assert result.returncode == 0, result.stderr
+    assert calls() == [
+        ["pnpm", "exec", "vite", "build"],
+        ["pnpm", "exec", "wrangler", "d1", "migrations", "apply", "DB", "--remote"],
+        ["pnpm", "exec", "wrangler", "d1", "migrations", "apply", "AUTH_DB", "--remote"],
+        ["pnpm", "exec", "wrangler", "deploy"],
+    ]
+
+
+def test_deploy_apply_does_not_build_under_deployment_credentials(runner):
+    _, invoke, calls = runner
+    result = invoke("repo:deploy:apply")
+    assert result.returncode == 0, result.stderr
+    assert calls() == [
+        ["pnpm", "exec", "wrangler", "d1", "migrations", "apply", "DB", "--remote"],
+        ["pnpm", "exec", "wrangler", "d1", "migrations", "apply", "AUTH_DB", "--remote"],
+        ["pnpm", "exec", "wrangler", "deploy"],
+    ]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        ["pnpm", "exec", "vite", "build"],
+        ["pnpm", "exec", "wrangler", "d1", "migrations", "apply", "DB", "--remote"],
+        ["pnpm", "exec", "wrangler", "d1", "migrations", "apply", "AUTH_DB", "--remote"],
+    ],
+)
+def test_cloudflare_deploy_stops_after_build_or_migration_failure(runner, failure):
+    _, invoke, calls = runner
+    result = invoke("repo:deploy:cloudflare", failure=failure)
+    assert result.returncode != 0
+    assert calls()[-1] == failure
+    assert ["pnpm", "exec", "wrangler", "deploy"] not in calls()
+
+
+def test_cookie_secret_task_outputs_32_bytes_without_storing_them(runner):
+    _, invoke, _ = runner
+    result = invoke("repo:cookie-secret:generate")
+    assert result.returncode == 0, result.stderr
+    assert len(base64.b64decode(result.stdout.strip(), validate=True)) == 32
 
 
 @pytest.mark.parametrize(

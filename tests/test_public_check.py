@@ -44,6 +44,20 @@ def stage(repo, name, content):
     subprocess.run(["git", "add", "--", name], cwd=repo, check=True)
 
 
+def test_terms_file_argument_overrides_environment_and_still_rejects_matches(repository, tmp_path):
+    terms = tmp_path / "terms.txt"
+    terms.write_text("PRIVATE_FAKE_MARKER\n", encoding="utf-8")
+    stage(repository, "public.txt", "ordinary text\n")
+    result = run_check(
+        repository, "--terms-file", str(terms), "--tracked", terms=tmp_path / "missing"
+    )
+    assert result.returncode == 0, result.stderr
+    stage(repository, "public.txt", "PRIVATE_FAKE_MARKER\n")
+    result = run_check(repository, "--terms-file", str(terms), "--tracked")
+    assert result.returncode != 0
+    assert "PRIVATE_FAKE_MARKER" not in result.stdout + result.stderr
+
+
 def commit(repo):
     subprocess.run(
         [
@@ -70,6 +84,8 @@ def isolated_build(tmp_path, monkeypatch):
     pnpm.write_text(
         f"#!{sys.executable}\n"
         "import os, pathlib, subprocess, sys\n"
+        "assert pathlib.Path.home() != pathlib.Path(os.environ['CALLER_HOME'])\n"
+        "assert 'CLOUDFLARE_API_TOKEN' not in os.environ\n"
         "if sys.argv[1:] == ['install', '--frozen-lockfile']:\n"
         "    sys.exit(0)\n"
         "assert sys.argv[1:] == ['build']\n"
@@ -88,6 +104,8 @@ def isolated_build(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(commands) + os.pathsep + os.environ["PATH"])
     record = tmp_path / "build-record"
     monkeypatch.setenv("BUILD_RECORD", str(record))
+    monkeypatch.setenv("CALLER_HOME", str(Path.home()))
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "fake-do-not-use")
     terms = tmp_path / "terms.txt"
     terms.write_text("架空の非公開語\n")
     return terms, record
