@@ -192,7 +192,19 @@ def test_prepare_hands_environment_to_shell_and_removes_trust_on_exit(bootstrap)
     assert not states[0].exists()
 
 
-def test_manual_command_stops_when_prepare_fails(bootstrap):
+def readme_command_section():
+    text = (REPOSITORY / "README.md").read_text(encoding="utf-8")
+    section = re.search(
+        r"^### Cloudflare のビルド・デプロイコマンド\n(.*?)(?=^### |\Z)",
+        text,
+        re.MULTILINE | re.DOTALL,
+    )
+    assert section
+    return section.group(1)
+
+
+@pytest.mark.parametrize("task", ["repo:install:web", "mise run repo:deploy:apply"])
+def test_manual_command_stops_when_prepare_fails(bootstrap, task):
     _, commands, calls, _ = bootstrap
     node = commands / "node"
     node.write_text("#!/bin/sh\nexit 17\n", encoding="utf-8")
@@ -200,11 +212,9 @@ def test_manual_command_stops_when_prepare_fails(bootstrap):
     mise = commands / "mise"
     mise.write_bytes(FAKE_MISE)
     mise.chmod(0o700)
-    text = (REPOSITORY / "README.md").read_text(encoding="utf-8")
+    section = readme_command_section()
     command = next(
-        block
-        for block in re.findall(r"```bash\n(.*?)```", text, re.DOTALL)
-        if "repo:install:web" in block
+        block for block in re.findall(r"```bash\n(.*?)```", section, re.DOTALL) if task in block
     )
     result = subprocess.run(
         ["/bin/sh", "-c", command],
@@ -214,3 +224,28 @@ def test_manual_command_stops_when_prepare_fails(bootstrap):
     )
     assert result.returncode == 17
     assert not calls.exists()
+
+
+def test_initial_deploy_requires_both_commands_before_submit_and_separates_variables():
+    text = (REPOSITORY / "README.md").read_text(encoding="utf-8")
+    deploy = re.search(
+        r"^## 自分の Cloudflare にデプロイする\n(.*?)(?=^### )",
+        text,
+        re.MULTILINE | re.DOTALL,
+    )
+    assert deploy
+    match = re.search(r"^5\. (.*?)(?=^6\. )", deploy.group(1), re.MULTILINE | re.DOTALL)
+    assert match
+    step = match.group(1)
+    assert "送信前に" in step and "両コマンド欄" in step and "書き換え" in step
+    assert "#cloudflare-のビルドデプロイコマンド" in step
+    section = readme_command_section()
+    commands = re.findall(r"```bash\n(.*?)```", section, re.DOTALL)
+    assert len(commands) == 2
+    assert "mise run repo:install:web && mise run repo:build" in commands[0]
+    assert "mise run repo:deploy:apply" in commands[1]
+    assert all("scripts/mise-run.mjs --prepare" in command for command in commands)
+    assert "作成後にしか設定できない場合" in section
+    assert "実行時 vars や秘密値の欄とは別" in section
+    assert "packageManager" in section and "12.18.0" in section
+    assert "両コマンド欄を先に保存し、その後にビルド変数を設定" in section

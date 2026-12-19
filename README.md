@@ -70,8 +70,10 @@ mise run repo:hooks:check -- --all-files
    [OAuth App](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app) を参照してください。
 4. 下の表の秘密値 4 つと、通常の変数 `TIME_ZONE` を入力します。
    `DEV_LOGIN` の入力欄はありません。本番には設定しません。
-5. 自動入力されたビルド・デプロイのコマンドを確認して送信します。
-   package script が固定版 mise を導入し、`mise run repo:build` と `mise run repo:deploy:cloudflare` を呼びます。
+5. **送信前に**、自動入力されたビルド・デプロイの両コマンド欄を、
+   [下のコマンド](#cloudflare-のビルドデプロイコマンド) へそれぞれ書き換えます。
+   ビルド専用の変数欄がある場合は、同じ節の手順で `SKIP_DEPENDENCY_INSTALL=1` も設定してから送信します。
+   通常の変数 `TIME_ZONE` や秘密値 4 つの欄には追加しません。
    デプロイはデータ用と認証用の両 D1 にマイグレーションを適用してから Worker を配置します。
 6. 実際の公開 URL を App の Homepage と Callback に反映し、許可一覧の先頭の利用者でサインインします。
    DB は空で始まります。「取り組みを追加」で題名と目的を入力してください。
@@ -108,13 +110,11 @@ DEV_LOGIN や id 0 の許可項目が残っている場合も、サインイン�
 ボタンはソースを利用者のアカウントへ複製し、Workers Builds の連携を作ります。
 依存導入の pnpm は `package.json` の `packageManager` で手元と同じ版に固定しています。
 [Workers Builds の版の選択](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/#pnpm-version-selection) に従い、
-ビルド前の自動依存導入を、この版で実行します。以後のビルドと配置は mise タスクに共通化しています。
-Cloudflare が自動入力する外側の package command は変更せず、その内側で mise 2026.12.8 を起動します。
+公式仕様では、先行する自動依存導入が有効な場合も、Corepack は `packageManager` の pnpm 12.18.0 を最優先で選びます。
+送信前にコマンド欄を下の mise のコマンドへ書き換えます。先行導入の有無にかかわらず、同じコマンドを使います。
 指定版の mise が PATH にない場合は公式配布物を固定 SHA-256 で検証してキャッシュへ導入し、この実行の間だけ checkout の mise.toml を信頼します。終了時に記録を削除し、利用者の恒久的な信頼設定は増やしません。
 Node.js と pnpm だけを自動導入して PATH を整え、Cloudflare の認証情報をそのまま利用します。手元のキーチェーンや secrets-sync は要求しません。
-自動依存導入はソースのタスクでは置き換えられません。停止にはビルド変数 SKIP_DEPENDENCY_INSTALL が必要です。
-初回から外側の欄を単独の mise run にするには、mise の導入と PATH を別途用意する必要があります。
-この構成では package script を橋渡しにするため、追加の手設定は不要です。
+自動依存導入はソースのタスクでは置き換えられません。停止にはビルド変数 `SKIP_DEPENDENCY_INSTALL` が必要です。
 Wrangler 設定から D1・KV・Durable Object を自動作成して結び付ける仕様です。
 この構成は D1 2 つ（`DB`・`AUTH_DB`）、KV 1 つ（`OAUTH_KV`）、SQLite の Durable Object（`HUB`）です。
 秘密値は `.dev.vars.example` の 4 つ、通常の変数は Wrangler の `vars` から入力欄を作ります。
@@ -125,11 +125,26 @@ Wrangler 設定から D1・KV・Durable Object を自動作成して結び付け
 この構成でボタンを押して最後まで配置する実機検証は **未確認** です。
 資源作成、2 DB の移行、秘密値の反映とサインインの完了を、自分の環境で確認してください。
 
-### 既存 Worker・本番のコマンド欄を mise run にする
+### Cloudflare のビルド・デプロイコマンド
 
-リポジトリへこの設定を取り込んだ後、Cloudflare の Settings → Build で設定します。
-Build variables に `SKIP_DEPENDENCY_INSTALL=1` を追加し、ビルド前の自動依存導入を止めます。
-Worker の実行時 vars ではありません。依存導入も mise の共通タスクで行います。
+初回ボタンの入力画面では、**送信前に**ビルド・デプロイの両欄を次のコマンドへ書き換えます。
+既存 Worker・本番では、この設定をリポジトリへ取り込んだ後、Settings → Build の両コマンド欄を先に保存し、その後にビルド変数を設定します。
+依存導入を含まない旧コマンドのまま、先行導入だけを停止しないでください。
+
+`SKIP_DEPENDENCY_INSTALL=1` は **Build variables and secrets**（ビルド変数）の設定です。
+Worker の実行時 vars や秘密値の欄とは別であり、`wrangler.jsonc` の `vars` にも追加しません。
+
+- 初回画面にビルド専用の変数欄がある場合は、送信前に設定します。先行する自動依存導入が止まり、下の `repo:install:web` で導入します。
+- 初回画面にその欄がなく、作成後にしか設定できない場合は、変数を追加せずに下の両コマンドを設定して送信します。
+  先行導入も `packageManager` により pnpm 12.18.0 で動きます。その後の `repo:install:web` は同じ lockfile で再確認します。
+  Worker 作成後、Settings → Build → Build Variables and Secrets に追加すれば、次回から先行導入を止められます。
+
+[Workers Builds の設定仕様](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#build-settings) には、
+Git 接続時の任意設定としてビルド変数が記載されています。
+ただし、[Deploy ボタンの仕様](https://developers.cloudflare.com/workers/platform/deploy-buttons/#best-practices) には、
+初回フォームで同じビルド変数欄を利用できるかの明記はありません。画面での有無に合わせて上の手順を使います。
+先行導入を停止する変数は [build image の仕様](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/#skip-dependency-install)、
+停止できない場合の版固定は同文書の [pnpm の選択順](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/#pnpm-version-selection) に基づきます。
 
 ビルドコマンド欄:
 
@@ -147,7 +162,8 @@ roadmap_mise_env="$(node scripts/mise-run.mjs --prepare)" && eval "$roadmap_mise
 取得や検証に失敗した場合は mise のタスクへ進みません。終了時に信頼の記録を削除します。
 `PNPM_VERSION`・`MISE_VERSION` や広い信頼設定を追加する必要はありません。
 試験・本番はそれぞれの Worker の資源と権限を使い、同じコマンドでも設定を共有しません。
-実機の再試験では、依存導入が `repo:install:web` から始まり、pnpm 12.18.0 で build へ進むことを確認してください。
+実機の再試験では、先行導入がある場合はそのログで pnpm 12.18.0 を確認します。
+`repo:install:web` のログでも同じ版を確認し、`repo:build` へ進むことを確認してください。
 
 ### 手元から更新する場合
 
