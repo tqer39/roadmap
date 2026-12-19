@@ -19,7 +19,11 @@ def runner(tmp_path):
     project = tmp_path / "project"
     project.mkdir()
     (project / "mise.toml").write_text(source[source.index("[tasks.") :])
-    (project / ".dev.vars.example").write_text("DEV_LOGIN=fake-dev\n")
+    (project / "sample").mkdir()
+    (project / "sample/dev.vars.example").write_text(
+        (REPOSITORY / "sample/dev.vars.example").read_text()
+    )
+    (project / ".dev.vars.example").write_text((REPOSITORY / ".dev.vars.example").read_text())
     tools = tmp_path / "bin"
     tools.mkdir()
     for tool in ("uv", "pnpm", "lefthook"):
@@ -117,7 +121,8 @@ def test_setup_creates_private_config_and_preserves_it_on_rerun(runner):
     result = invoke("repo:setup")
     assert result.returncode == 0, result.stderr
     config = project / ".dev.vars"
-    assert config.read_text() == "DEV_LOGIN=fake-dev\n"
+    assert config.read_text() == (REPOSITORY / "sample/dev.vars.example").read_text()
+    assert "DEV_LOGIN=dev\n" in config.read_text()
     assert config.stat().st_mode & 0o777 == 0o600
     config.write_text("DEV_LOGIN=fake-preserved\n")
     assert invoke("repo:setup").returncode == 0

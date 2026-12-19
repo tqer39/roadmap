@@ -33,8 +33,8 @@
   // MCP の OAuth（workers-oauth-provider）のクライアント・認可・トークン。値はハッシュか暗号化で置かれる
   "kv_namespaces": [{ "binding": "OAUTH_KV" }],
   // 秘密でない設定。secrets.required を置くと .dev.vars からは、ここと secrets に書いた名前だけが読まれる。
-  // DEV_LOGIN は手元（localhost）だけで効く近道で、本番では空のまま（設計書 6.2）。
-  "vars": { "TIME_ZONE": "Asia/Tokyo", "DEV_LOGIN": "" },
+  // DEV_LOGIN は vite dev のときだけ宣言し、本番の入力欄には出さない（設計書 6.2）。
+  "vars": { "TIME_ZONE": "Asia/Tokyo" },
   // 足りないと wrangler deploy が失敗する（設計書 7）。値は wrangler secret か .dev.vars に置く
   "secrets": {
     "required": ["GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "COOKIE_SECRET", "ALLOWED_GITHUB_LOGINS"]
