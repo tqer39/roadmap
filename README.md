@@ -105,6 +105,9 @@ DEV_LOGIN や id 0 の許可項目が残っている場合も、サインイン�
 
 2026-12-19 に [Cloudflare の公式仕様](https://developers.cloudflare.com/workers/platform/deploy-buttons/) を確認しました。
 ボタンはソースを利用者のアカウントへ複製し、Workers Builds の連携を作ります。
+依存導入の pnpm は `package.json` の `packageManager` で手元と同じ版に固定しています。
+[Workers Builds の版の選択](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/#pnpm-version-selection) に従い、
+追加のビルド変数を設定せずに、この版で `pnpm install --frozen-lockfile` を実行します。
 Wrangler 設定から D1・KV・Durable Object を自動作成して結び付ける仕様です。
 この構成は D1 2 つ（`DB`・`AUTH_DB`）、KV 1 つ（`OAUTH_KV`）、SQLite の Durable Object（`HUB`）です。
 秘密値は `.dev.vars.example` の 4 つ、通常の変数は Wrangler の `vars` から入力欄を作ります。

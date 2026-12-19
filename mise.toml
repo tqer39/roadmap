@@ -248,7 +248,7 @@ run = "uv run --script scripts/select_files.py --types json -- uvx --from pre-co
 
 [tasks."repo:hook:check-yaml"]
 description = "コミット前の検査: check-yaml"
-run = "uv run --script scripts/select_files.py --types yaml -- uvx --from pre-commit-hooks==6.0.0 check-yaml --"
+run = "uv run --script scripts/select_files.py --types yaml -- uv run --locked python scripts/check_yaml.py --"
 
 [tasks."repo:hook:detect-private-key"]
 description = "コミット前の検査: detect-private-key"
@@ -288,7 +288,7 @@ run = "uv run --script scripts/select_files.py --no-filenames --files '^(sample|
 
 [tasks."repo:hook:pytest"]
 description = "コミット前の検査: pytest"
-run = "uv run --script scripts/select_files.py --no-filenames --files '^(\\.standards/mise\\.project\\.toml|mise\\.toml|lefthook\\.yml)$|^(src|tests|schema|scripts|migrations|infra|sample)/|^(\\.dev\\.vars\\.example|\\.env\\.example|wrangler\\.jsonc|package\\.json)$|^vite\\.config\\.ts$' -- uv run pytest -q --"
+run = "uv run --script scripts/select_files.py --no-filenames --files '^(\\.standards/mise\\.project\\.toml|mise\\.toml|lefthook\\.yml)$|^(src|tests|schema|scripts|migrations|infra|sample)/|^(\\.dev\\.vars\\.example|\\.env\\.example|wrangler\\.jsonc|package\\.json|pnpm-lock\\.yaml|pnpm-workspace\\.yaml|\\.github/workflows/deploy\\.yml)$|^vite\\.config\\.ts$' -- uv run pytest -q --"
 
 [tasks."repo:hook:biome"]
 description = "コミット前の検査: biome"
