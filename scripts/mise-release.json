@@ -1,0 +1,9 @@
+{
+  "version": "2026.12.8",
+  "sha256": {
+    "linux-arm64": "75b611916d658173af128abce62c8b9ed1614e1e902d65b036098db0366f6b8b",
+    "linux-x64": "c2857f0ac537563ddd883127d8f7f8278d9cce7bf3705559eb4bf19ff7116b1d",
+    "macos-arm64": "1941b8ff0f17bbe138f724200fedfa9e58e4d91557f168c8e2f32060ff2fc66d",
+    "macos-x64": "9df7cbba3e5ff56192997bcd6427f8e79fef4bcdda03d2ef61898dc36980dd73"
+  }
+}

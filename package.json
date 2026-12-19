@@ -3,9 +3,10 @@
   "private": true,
   "license": "MIT",
   "type": "module",
+  "packageManager": "pnpm@12.18.0",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "node scripts/mise-run.mjs repo:build",
     "preview": "vite preview",
     "test": "wrangler types worker/worker-configuration.d.ts >/dev/null && vitest run && vitest run --config vitest.ui.config.ts && vitest run --config vitest.build.config.ts",
     "typecheck": "wrangler types worker/worker-configuration.d.ts >/dev/null && tsc -b",
@@ -13,7 +14,7 @@
     "fix": "biome check --write .",
     "db:migrate:local": "wrangler d1 migrations apply DB --local && wrangler d1 migrations apply AUTH_DB --local",
     "db:seed:local": "wrangler d1 execute DB --local --file sample/seed.sql",
-    "deploy": "vite build && wrangler d1 migrations apply DB --remote && wrangler d1 migrations apply AUTH_DB --remote && wrangler deploy",
+    "deploy": "node scripts/mise-run.mjs repo:deploy:cloudflare",
     "cf-typegen": "wrangler types worker/worker-configuration.d.ts"
   },
   "dependencies": {
@@ -52,7 +53,7 @@
         "description": "同じ GitHub App（または OAuth App） の Client secret。リポジトリに保存しないでください。"
       },
       "COOKIE_SECRET": {
-        "description": "セッション署名用の新しい乱数。openssl rand -base64 32 で生成し、ほかの環境と共有しないでください。"
+        "description": "セッション署名用の新しい乱数。mise run repo:cookie-secret:generate で生成し、ほかの環境と共有しないでください。"
       },
       "ALLOWED_GITHUB_LOGINS": {
         "description": "許可する利用者を login:数値の GitHub id でカンマ区切り。先頭が管理者。id は https://api.github.com/users/<login> で確認。空または不正な形式なら誰もサインインできません。dev:0 は本番で使わないでください。"

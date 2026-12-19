@@ -18,10 +18,10 @@
 ## 手元で試す
 
 [mise](https://mise.jdx.dev/getting-started.html) を用意し、次を実行します。
+mise は 2026.12.8 以降を使います。内容を確認した checkout で実行すると、その設定を信頼し、必要なツールを自動導入します。
 Python、Node.js、pnpm などの版は `.standards/mise.project.toml` で固定しています。
 
 ```bash
-mise install
 mise run repo:setup
 mise run repo:dev
 ```
@@ -44,7 +44,7 @@ mise run repo:hooks:check -- --all-files
 `check` は lint・型・整形・Python と Worker と画面のテスト・Terraform のモック・ビルド・標準との整合を検査します。
 実サービスへのデプロイは行いません。フックは lefthook です。
 タスク定義は `.standards/mise.project.toml` を編集し、dev-standards の plan / apply で生成します。
-`mise.toml` は直接編集しません。コマンド一覧は `mise tasks ls` にあります。
+`mise.toml` は直接編集しません。コマンド一覧は `mise run repo:tasks` にあります。
 
 ## 自分の Cloudflare にデプロイする
 
@@ -70,7 +70,10 @@ mise run repo:hooks:check -- --all-files
    [OAuth App](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app) を参照してください。
 4. 下の表の秘密値 4 つと、通常の変数 `TIME_ZONE` を入力します。
    `DEV_LOGIN` の入力欄はありません。本番には設定しません。
-5. ビルドは `pnpm build`、デプロイは `pnpm run deploy` を確認して送信します。
+5. **送信前に**、自動入力されたビルド・デプロイの両コマンド欄を、
+   [下のコマンド](#cloudflare-のビルドデプロイコマンド) へそれぞれ書き換えます。
+   ビルド専用の変数欄がある場合は、同じ節の手順で `SKIP_DEPENDENCY_INSTALL=1` も設定してから送信します。
+   通常の変数 `TIME_ZONE` や秘密値 4 つの欄には追加しません。
    デプロイはデータ用と認証用の両 D1 にマイグレーションを適用してから Worker を配置します。
 6. 実際の公開 URL を App の Homepage と Callback に反映し、許可一覧の先頭の利用者でサインインします。
    DB は空で始まります。「取り組みを追加」で題名と目的を入力してください。
@@ -86,7 +89,7 @@ mise run repo:hooks:check -- --all-files
 | --- | --- |
 | `GITHUB_CLIENT_ID` | App の Client ID |
 | `GITHUB_CLIENT_SECRET` | 同じ App の Client secret |
-| `COOKIE_SECRET` | 環境ごとに新しい乱数。例: `openssl rand -base64 32` |
+| `COOKIE_SECRET` | 環境ごとに新しい乱数。例: `mise run repo:cookie-secret:generate` |
 | `ALLOWED_GITHUB_LOGINS` | `login:数値のGitHub id` のカンマ区切り。先頭が管理者 |
 | `TIME_ZONE` | 通常の変数。完了日などの基準。既定は `Asia/Tokyo`。必要なら `UTC` などに変更 |
 
@@ -105,6 +108,13 @@ DEV_LOGIN や id 0 の許可項目が残っている場合も、サインイン�
 
 2026-12-19 に [Cloudflare の公式仕様](https://developers.cloudflare.com/workers/platform/deploy-buttons/) を確認しました。
 ボタンはソースを利用者のアカウントへ複製し、Workers Builds の連携を作ります。
+依存導入の pnpm は `package.json` の `packageManager` で手元と同じ版に固定しています。
+[Workers Builds の版の選択](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/#pnpm-version-selection) に従い、
+公式仕様では、先行する自動依存導入が有効な場合も、Corepack は `packageManager` の pnpm 12.18.0 を最優先で選びます。
+送信前にコマンド欄を下の mise のコマンドへ書き換えます。先行導入の有無にかかわらず、同じコマンドを使います。
+指定版の mise が PATH にない場合は公式配布物を固定 SHA-256 で検証してキャッシュへ導入し、この実行の間だけ checkout の mise.toml を信頼します。終了時に記録を削除し、利用者の恒久的な信頼設定は増やしません。
+Node.js と pnpm だけを自動導入して PATH を整え、Cloudflare の認証情報をそのまま利用します。手元のキーチェーンや secrets-sync は要求しません。
+自動依存導入はソースのタスクでは置き換えられません。停止にはビルド変数 `SKIP_DEPENDENCY_INSTALL` が必要です。
 Wrangler 設定から D1・KV・Durable Object を自動作成して結び付ける仕様です。
 この構成は D1 2 つ（`DB`・`AUTH_DB`）、KV 1 つ（`OAUTH_KV`）、SQLite の Durable Object（`HUB`）です。
 秘密値は `.dev.vars.example` の 4 つ、通常の変数は Wrangler の `vars` から入力欄を作ります。
@@ -115,17 +125,57 @@ Wrangler 設定から D1・KV・Durable Object を自動作成して結び付け
 この構成でボタンを押して最後まで配置する実機検証は **未確認** です。
 資源作成、2 DB の移行、秘密値の反映とサインインの完了を、自分の環境で確認してください。
 
+### Cloudflare のビルド・デプロイコマンド
+
+初回ボタンの入力画面では、**送信前に**ビルド・デプロイの両欄を次のコマンドへ書き換えます。
+既存 Worker・本番では、この設定をリポジトリへ取り込んだ後、Settings → Build の両コマンド欄を先に保存し、その後にビルド変数を設定します。
+依存導入を含まない旧コマンドのまま、先行導入だけを停止しないでください。
+
+`SKIP_DEPENDENCY_INSTALL=1` は **Build variables and secrets**（ビルド変数）の設定です。
+Worker の実行時 vars や秘密値の欄とは別であり、`wrangler.jsonc` の `vars` にも追加しません。
+
+- 初回画面にビルド専用の変数欄がある場合は、送信前に設定します。先行する自動依存導入が止まり、下の `repo:install:web` で導入します。
+- 初回画面にその欄がなく、作成後にしか設定できない場合は、変数を追加せずに下の両コマンドを設定して送信します。
+  先行導入も `packageManager` により pnpm 12.18.0 で動きます。その後の `repo:install:web` は同じ lockfile で再確認します。
+  Worker 作成後、Settings → Build → Build Variables and Secrets に追加すれば、次回から先行導入を止められます。
+
+[Workers Builds の設定仕様](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#build-settings) には、
+Git 接続時の任意設定としてビルド変数が記載されています。
+ただし、[Deploy ボタンの仕様](https://developers.cloudflare.com/workers/platform/deploy-buttons/#best-practices) には、
+初回フォームで同じビルド変数欄を利用できるかの明記はありません。画面での有無に合わせて上の手順を使います。
+先行導入を停止する変数は [build image の仕様](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/#skip-dependency-install)、
+停止できない場合の版固定は同文書の [pnpm の選択順](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/#pnpm-version-selection) に基づきます。
+
+ビルドコマンド欄:
+
+```bash
+roadmap_mise_env="$(node scripts/mise-run.mjs --prepare)" && eval "$roadmap_mise_env" && mise run repo:install:web && mise run repo:build
+```
+
+デプロイコマンド欄:
+
+```bash
+roadmap_mise_env="$(node scripts/mise-run.mjs --prepare)" && eval "$roadmap_mise_env" && mise run repo:deploy:apply
+```
+
+前処理は Node.js の標準機能だけで動き、固定版 mise の導入・PATH・実行中だけの信頼を用意します。
+取得や検証に失敗した場合は mise のタスクへ進みません。終了時に信頼の記録を削除します。
+`PNPM_VERSION`・`MISE_VERSION` や広い信頼設定を追加する必要はありません。
+試験・本番はそれぞれの Worker の資源と権限を使い、同じコマンドでも設定を共有しません。
+実機の再試験では、先行導入がある場合はそのログで pnpm 12.18.0 を確認します。
+`repo:install:web` のログでも同じ版を確認し、`repo:build` へ進むことを確認してください。
+
 ### 手元から更新する場合
 
 この経路はボタンなどで Worker・2 つの D1・KV を作成済みの場合に使います。
 新規の資源がない状態では、移行を先に実行するこのコマンドでは初回配置できません。
 Cloudflare の認証を自分の環境で用意し、Worker の秘密値を設定した後、
-`pnpm run deploy` を実行します。これは本番の両 DB のマイグレーションとデプロイを行います。
+`mise run repo:deploy:cloudflare` を実行します。これは用意した認証を使い、両 DB のマイグレーションとデプロイを行います。
+`repo:deploy` は macOS キーチェーンへ秘密値を同期済みの運用専用タスクです。一般の更新手順では使いません。
 既存資源を使う場合は、自分の binding の ID を git 管理外の Wrangler 設定へ渡してください。
 Vite の `cloudflare({ configPath: ... })` と Wrangler の `--config` で同じ設定を指定し、
 ビルド・移行・デプロイの Worker 名と binding が一致することを確認します。
-外部設定を使う場合は、上の package script の代わりに、同等のビルド・両 DB の移行・配置を
-それぞれの設定指定付きで実行してください。この設定変更を含む手動の初回構築は未確認です。
+外部設定を使う場合は、同じ設定を使うよう対応する mise タスクを調整してください。この設定変更を含む手動の初回構築は未確認です。
 Vite の指定は [プラグイン API](https://developers.cloudflare.com/workers/vite-plugin/reference/api/)、
 設定は [Wrangler](https://developers.cloudflare.com/workers/wrangler/configuration/) と
 [秘密値](https://developers.cloudflare.com/workers/configuration/secrets/) を参照してください。
@@ -141,6 +191,7 @@ Terraform で管理する場合は `ROADMAP_WORKERS_DEV=false` を指定し、�
 利用する場合は Workers Builds の連携を外し、`CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID` を GitHub Secrets に用意します。
 アプリの 4 つの秘密値は Worker 側に設定します。複数のデプロイ経路を同時に有効にしないでください。
 この Actions 経路は、リポジトリに保存された Wrangler 設定を使い、git 管理外の外部設定には対応しません。
+Actions のビルドと配置も同じ mise タスクを使い、配置の資格情報はビルド後の `repo:deploy:apply` にだけ渡します。
 別名の Worker・DB や外部の binding 設定を使う場合はこの経路を有効にせず、
 [設定を指定する手動更新](#手元から更新する場合) を使ってください。
 PR・push の検査 CI は追加せず、ローカルの lefthook で検証します。
@@ -182,7 +233,7 @@ MCP クライアントには `https://<自分のホスト名>/mcp` を Streamabl
 ## 更新と退避
 
 更新前にデータ用と認証用の D1 をそれぞれ退避し、変更した migrations を確認します。
-`pnpm install --frozen-lockfile` と `mise run check` を通してから、自分が選んだデプロイ経路を使います。
+`mise run repo:bootstrap` と `mise run check` を通してから、自分が選んだデプロイ経路を使います。
 DB の表は自動で元に戻らないので、コードだけを戻して互換性が保てるとは限りません。
 
 D1 の [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) は Free で 7 日、Paid で 30 日です。
@@ -216,14 +267,15 @@ Free の枠を超えると操作が失敗する場合があります。ビルド
 値や検出した本文はログへ出しません。実際の語は公開する人が決め、一覧自体を公開物へ含めません。
 
 ```bash
-export ROADMAP_PRIVATE_TERMS_FILE=/private/terms.txt
-mise run repo:public:check -- --tracked
-mise run repo:public:check -- --directory dist/client
-mise run repo:public:check -- --commit <検査するコミットのSHA>
+mise run repo:public:check -- --terms-file /private/terms.txt --tracked
+mise run repo:public:check -- --terms-file /private/terms.txt --directory dist/client
+mise run repo:public:check -- --terms-file /private/terms.txt --commit <検査するコミットのSHA>
 ```
 
 `--tracked` は作業ツリーでなく index 全体を検査するので、対象の変更を先にステージします。
 `--commit` は指定コミットの全ファイルと、その SHA から作る隔離ビルドの配布物を検査します。
+隔離ビルドには OS の基礎設定だけを引き継ぎ、資格情報や `NODE_OPTIONS` は渡しません。
+依存の取得先へ直接接続できる環境が必要です。認証付きプロキシや独自 CA の設定は自動で引き継ぎません。
 実データを含むファイルや履歴を公開しないでください。
 架空の語で成功しても、実際の語の除去を証明しません。画像・符号化や圧縮された情報・コミットの作者とメッセージも別に確認します。
 詳しい公開の境界は [設計書 8 章](docs/design/agents-realtime-db.md#8-public-にできる形にする) を参照してください。
