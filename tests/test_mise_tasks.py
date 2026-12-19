@@ -1,8 +1,10 @@
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -19,7 +21,11 @@ def runner(tmp_path):
     project = tmp_path / "project"
     project.mkdir()
     (project / "mise.toml").write_text(source[source.index("[tasks.") :])
-    (project / ".dev.vars.example").write_text("DEV_LOGIN=fake-dev\n")
+    (project / "sample").mkdir()
+    (project / "sample/dev.vars.example").write_text(
+        (REPOSITORY / "sample/dev.vars.example").read_text()
+    )
+    (project / ".dev.vars.example").write_text((REPOSITORY / ".dev.vars.example").read_text())
     tools = tmp_path / "bin"
     tools.mkdir()
     for tool in ("uv", "pnpm", "lefthook"):
@@ -117,7 +123,8 @@ def test_setup_creates_private_config_and_preserves_it_on_rerun(runner):
     result = invoke("repo:setup")
     assert result.returncode == 0, result.stderr
     config = project / ".dev.vars"
-    assert config.read_text() == "DEV_LOGIN=fake-dev\n"
+    assert config.read_text() == (REPOSITORY / "sample/dev.vars.example").read_text()
+    assert "DEV_LOGIN=dev\n" in config.read_text()
     assert config.stat().st_mode & 0o777 == 0o600
     config.write_text("DEV_LOGIN=fake-preserved\n")
     assert invoke("repo:setup").returncode == 0
@@ -187,6 +194,63 @@ def test_hook_preserves_selector_separator_and_filename(runner):
             "file with space.json",
         ]
     ]
+
+
+@pytest.mark.parametrize(
+    "filename,selected",
+    [
+        (".dev.vars.example", True),
+        (".env.example", True),
+        ("wrangler.jsonc", True),
+        ("package.json", True),
+        ("sample/dev.vars.example", True),
+        (".standards/mise.project.toml", True),
+        ("mise.toml", True),
+        ("lefthook.yml", True),
+        ("vite.config.ts", True),
+        ("src/roadmap/example.py", True),
+        ("tests/example.py", True),
+        ("schema/example.json", True),
+        ("scripts/example.py", True),
+        ("migrations/data/example.sql", True),
+        ("infra/example.tf", True),
+        ("README.md", False),
+        ("package.json.backup", False),
+    ],
+)
+def test_pytest_hook_selects_each_input_independently(tmp_path, monkeypatch, filename, selected):
+    # コミットフックから渡る Git の設定で、実リポジトリの index を触らないようにする。
+    for key in list(os.environ):
+        if key.startswith("GIT_"):
+            monkeypatch.delenv(key)
+    config = tomllib.loads((REPOSITORY / ".standards/mise.project.toml").read_text())
+    command = shlex.split(config["tasks"]["repo:hook:pytest"]["run"])
+    separator = command.index("--")
+    assert command[separator + 1 :] == ["uv", "run", "pytest", "-q", "--"]
+    (tmp_path / "scripts").mkdir()
+    shutil.copyfile(REPOSITORY / "scripts/select_files.py", tmp_path / "scripts/select_files.py")
+    candidate = tmp_path / filename
+    candidate.parent.mkdir(parents=True, exist_ok=True)
+    candidate.touch()
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "add", "--", filename], cwd=tmp_path, check=True)
+    # 実際の選別処理を通し、pytest 自身の再帰実行だけを観測用コマンドに置き換える。
+    result = subprocess.run(
+        [
+            *command[: separator + 1],
+            sys.executable,
+            "-c",
+            "import sys; assert len(sys.argv) == 1; print('PYTEST_SELECTED')",
+            "--",
+            filename,
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == ("PYTEST_SELECTED" if selected else "")
 
 
 @pytest.mark.parametrize("task", ["repo:wrangler", "repo:deploy", "repo:token:save"])

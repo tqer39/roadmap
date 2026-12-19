@@ -57,11 +57,8 @@
       "ALLOWED_GITHUB_LOGINS": {
         "description": "許可する利用者を login:数値の GitHub id でカンマ区切り。先頭が管理者。id は https://api.github.com/users/<login> で確認。空または不正な形式なら誰もサインインできません。dev:0 は本番で使わないでください。"
       },
-      "DEV_LOGIN": {
-        "description": "本番では必ず空にしてください。localhost 専用の開発用ログインです。"
-      },
       "TIME_ZONE": {
-        "description": "完了日の基準になる IANA の時間帯。例: UTC、Asia/Tokyo。"
+        "description": "完了日の基準になる IANA の時間帯。既定は日本時間の Asia/Tokyo。必要なら UTC などに変更してください。"
       }
     }
   }

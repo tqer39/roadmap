@@ -26,7 +26,7 @@ mise run repo:setup
 mise run repo:dev
 ```
 
-`repo:setup` は依存を入れ、`.dev.vars.example` を非公開の `.dev.vars` に写し、lefthook を入れます。
+`repo:setup` は依存を入れ、`sample/dev.vars.example` を非公開の `.dev.vars` に写し、lefthook を入れます。
 `repo:dev` は手元の D1 2 つへマイグレーションを適用し、空の DB にだけ架空のサンプルを入れ、Vite を起動します。
 通常は `http://localhost:5173` を開きます。使用中なら端末に表示された URL を使います。
 既定の `DEV_LOGIN=dev` は localhost だけで GitHub を省略でき、本番用の認証情報やキーチェーンは不要です。
@@ -53,18 +53,26 @@ mise run repo:hooks:check -- --all-files
 ボタンの利用には公開済みのソースリポジトリ、GitHub アカウント、Cloudflare アカウントが必要です。
 自分の公開フォークから立てるときは、ボタンのリンクの `url=` を自分のリポジトリに変更してください。
 
-1. GitHub の Settings → Developer settings → GitHub Apps → New GitHub App で App を登録します。
+1. ボタンを押し、最初に Git アカウント（GitHub）を接続します。
+   途中で接続すると入力した値が消えるため、ほかの欄を埋める前に済ませてください。
+2. 複製先のリポジトリ名と Worker 名を決めます。Worker 名の初期値は `roadmap` です。
+   同じアカウントの別環境と違う名前にしてください。
+   D1 の `DB` と `AUTH_DB` は、既存の D1 を選ばず、それぞれ新規作成を選びます。
+   初期値の `roadmap-data`・`roadmap-auth` と同名の D1 があると、既存の DB が選択されることがあります。
+   両方ともほかの環境と違う名前にし、KV も新しい資源にしてください。
+   既存の D1 を選ぶと、その DB にマイグレーションが実行されるため、送信前に必ず見直します。
+3. GitHub の Settings → Developer settings → GitHub Apps → New GitHub App で App を登録します。
    Homepage URL は予定する公開 URL、Callback URL は `https://<自分のホスト名>/oauth/callback` にします。
    このアプリはログイン時のユーザー情報だけを使うので、リポジトリの権限・Webhook・秘密鍵は不要です。
    Webhook の Active を外し、Client ID を控えて Client secret を発行してください。
    OAuth App を使う場合は同じ Settings 内の OAuth apps → New OAuth App で同じ URL を登録します。
    詳細は [GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) と
    [OAuth App](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app) を参照してください。
-2. ボタンを押し、自分のリポジトリ・Worker・新しい資源名を選びます。
-   既存の環境と資源を共有しない名前にし、次の値を入力します。
-3. ビルドは `pnpm build`、デプロイは `pnpm run deploy` を確認します。
+4. 下の表の秘密値 4 つと、通常の変数 `TIME_ZONE` を入力します。
+   `DEV_LOGIN` の入力欄はありません。本番には設定しません。
+5. ビルドは `pnpm build`、デプロイは `pnpm run deploy` を確認して送信します。
    デプロイはデータ用と認証用の両 D1 にマイグレーションを適用してから Worker を配置します。
-4. 実際の公開 URL を App の Homepage と Callback に反映し、許可一覧の先頭の利用者でサインインします。
+6. 実際の公開 URL を App の Homepage と Callback に反映し、許可一覧の先頭の利用者でサインインします。
    DB は空で始まります。「取り組みを追加」で題名と目的を入力してください。
    ID は英小文字・数字・ハイフンを使います。英語の題名からは候補が入り、日本語の題名では自分で入力します。
    作成した取り組みの「タスクを追加」で題名を入力すると、最初のタスクを作れます。工程は任意です。
@@ -80,12 +88,14 @@ mise run repo:hooks:check -- --all-files
 | `GITHUB_CLIENT_SECRET` | 同じ App の Client secret |
 | `COOKIE_SECRET` | 環境ごとに新しい乱数。例: `openssl rand -base64 32` |
 | `ALLOWED_GITHUB_LOGINS` | `login:数値のGitHub id` のカンマ区切り。先頭が管理者 |
-| `DEV_LOGIN` | 本番は空にする |
-| `TIME_ZONE` | 完了日などの基準。IANA の名前（例: `UTC`） |
+| `TIME_ZONE` | 通常の変数。完了日などの基準。既定は `Asia/Tokyo`。必要なら `UTC` などに変更 |
+
+日本語の手順を使う読者が日本時間の日付で扱えるよう、時間帯の既定は `Asia/Tokyo` にしています。
+秘密値ではなく `vars` の 1 か所にだけ表示されます。
 
 GitHub の数値の id は `https://api.github.com/users/<login>` の `id` で確認します。
 許可一覧が空・不正なら誰もサインインできません。`dev:0` は本番で使いません。
-例の COOKIE_SECRET は localhost 専用です。本番の入力欄では必ず新しく生成した乱数へ置き換えてください。
+`sample/dev.vars.example` の COOKIE_SECRET は localhost 専用です。本番では新しく生成した乱数を入力してください。
 localhost 以外では空・公開例・32 文字未満の鍵を拒否します。32 バイト乱数の base64・hex 形式は使えます。
 DEV_LOGIN や id 0 の許可項目が残っている場合も、サインイン・API・MCP は設定エラー（503）で止まります。
 上の最初の 4 値は Worker の秘密値として設定し、リポジトリには保存しません。
@@ -93,11 +103,14 @@ DEV_LOGIN や id 0 の許可項目が残っている場合も、サインイン�
 
 ### ボタンが用意する範囲
 
-2026-12-17 に [Cloudflare の公式仕様](https://developers.cloudflare.com/workers/platform/deploy-buttons/) を確認しました。
+2026-12-19 に [Cloudflare の公式仕様](https://developers.cloudflare.com/workers/platform/deploy-buttons/) を確認しました。
 ボタンはソースを利用者のアカウントへ複製し、Workers Builds の連携を作ります。
 Wrangler 設定から D1・KV・Durable Object を自動作成して結び付ける仕様です。
 この構成は D1 2 つ（`DB`・`AUTH_DB`）、KV 1 つ（`OAUTH_KV`）、SQLite の Durable Object（`HUB`）です。
-秘密値は `.dev.vars.example` から入力欄を作り、説明を package.json から読みます。値の発行は利用者が行います。
+秘密値は `.dev.vars.example` の 4 つ、通常の変数は Wrangler の `vars` から入力欄を作ります。
+説明を `package.json` の `cloudflare.bindings` から読みます。値の発行は利用者が行います。
+手元用の `sample/dev.vars.example` はボタン用とは別にし、`DEV_LOGIN` は `vite dev` のときだけ宣言します。
+確認した公式仕様に、新規資源の選択を強制する設定は見当たりませんでした。名前と作成方法は手順 2 で確認してください。
 ボタンは GitHub App の登録・秘密値の生成・許可する利用者の判断・Custom Domain の取得は行いません。
 この構成でボタンを押して最後まで配置する実機検証は **未確認** です。
 資源作成、2 DB の移行、秘密値の反映とサインインの完了を、自分の環境で確認してください。

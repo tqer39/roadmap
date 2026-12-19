@@ -1,17 +1,6 @@
-# 手元の開発用（mise run repo:setup で .dev.vars に写す。.dev.vars は git に入れない）。
-# ここに本物の秘密を書かない。GitHub を使う場合は .dev.vars だけを編集する。
-
-# GitHub App（開発用。コールバックは http://localhost:5173/oauth/callback）
+# Deploy to Cloudflare が秘密値の入力欄を作るための一覧。値は利用者が発行する。
+# 手元の開発には sample/dev.vars.example を使う（mise run repo:setup）。
 GITHUB_CLIENT_ID=
 GITHUB_CLIENT_SECRET=
-# セッションの署名。手元では長い乱数を入れる（例: openssl rand -base64 32）
-# 次の値は localhost 専用の公開例。本番の入力欄では必ず新しい乱数へ置き換える。
-COOKIE_SECRET=LOCAL_ONLY_DO_NOT_USE_IN_PRODUCTION
-# 使ってよい人（カンマ区切り。先頭が管理者）。各項目は login:GitHub の数値の id で、判定は id でする。
-# id は https://api.github.com/users/<login> の id。空や形の違う項目があれば誰も入れない。
-# 手元の DEV_LOGIN の利用者は id 0（GitHub の id は 1 から）
-ALLOWED_GITHUB_LOGINS=dev:0
-# GitHub App を作るまでの間、localhost だけで GitHub を通さずにこの名前でサインインする（本番には置かない）
-DEV_LOGIN=dev
-# 完了日などの「今日」を決める時間帯（IANA の名前）。無ければ UTC
-TIME_ZONE=Asia/Tokyo
+COOKIE_SECRET=
+ALLOWED_GITHUB_LOGINS=

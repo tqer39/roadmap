@@ -11,6 +11,18 @@ const send = (path: string, vars: Record<string, string>, init: RequestInit = {}
   worker.fetch(new Request(`${origin}${path}`, init), { ...env, ...vars }, createExecutionContext());
 
 describe("公開先の認証設定", () => {
+  it("DEV_LOGIN が無ければ localhost でも近道を使わず GitHub 認証へ進む", async () => {
+    const vars = { ...env };
+    delete (vars as OptionalVars).DEV_LOGIN;
+    expect("DEV_LOGIN" in vars).toBe(false);
+    for (const origin of ["https://roadmap.test", "http://localhost:5173"]) {
+      const response = await worker.fetch(new Request(`${origin}/login`), vars, createExecutionContext());
+      expect(response.status).toBe(302);
+      expect(response.headers.get("location")).toMatch(/^https:\/\/fake-github\.test\//);
+      expect(response.headers.getSetCookie().some((value) => value.startsWith("__Host-roadmap_session="))).toBe(false);
+    }
+  });
+
   it.each([
     "",
     "change-me-local-only",

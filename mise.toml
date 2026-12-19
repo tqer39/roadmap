@@ -45,7 +45,7 @@ run = "pnpm build"
 description = "依存と開発用の設定を用意し Git フックを入れる"
 run = [
   { task = "repo:bootstrap" },
-  "test -f .dev.vars || install -m 600 .dev.vars.example .dev.vars",
+  "test -f .dev.vars || install -m 600 sample/dev.vars.example .dev.vars",
   { task = "repo:hooks:install" },
 ]
 
@@ -288,7 +288,7 @@ run = "uv run --script scripts/select_files.py --no-filenames --files '^(sample|
 
 [tasks."repo:hook:pytest"]
 description = "コミット前の検査: pytest"
-run = "uv run --script scripts/select_files.py --no-filenames --files '^(\\.standards/mise\\.project\\.toml|mise\\.toml|lefthook\\.yml)$|^(src|tests|schema|scripts|migrations|infra)/|^vite\\.config\\.ts$' -- uv run pytest -q --"
+run = "uv run --script scripts/select_files.py --no-filenames --files '^(\\.standards/mise\\.project\\.toml|mise\\.toml|lefthook\\.yml)$|^(src|tests|schema|scripts|migrations|infra|sample)/|^(\\.dev\\.vars\\.example|\\.env\\.example|wrangler\\.jsonc|package\\.json)$|^vite\\.config\\.ts$' -- uv run pytest -q --"
 
 [tasks."repo:hook:biome"]
 description = "コミット前の検査: biome"
