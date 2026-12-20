@@ -57,8 +57,8 @@ mise run repo:hooks:check -- --all-files
    途中で接続すると入力した値が消えるため、ほかの欄を埋める前に済ませてください。
 2. 複製先のリポジトリ名と Worker 名を決めます。Worker 名の初期値は `roadmap` です。
    同じアカウントの別環境と違う名前にしてください。
-   D1 の `DB` と `AUTH_DB` は、既存の D1 を選ばず、それぞれ新規作成を選びます。
-   初期値の `roadmap-data`・`roadmap-auth` と同名の D1 があると、既存の DB が選択されることがあります。
+   **D1 の `DB` と `AUTH_DB` は、それぞれ「+ 新規作成」に変更してください。**
+   2026-12-20 の実機検証では、同じアカウントにある `roadmap-data`・`roadmap-auth` が初期値で選択されました。
    両方ともほかの環境と違う名前にし、KV も新しい資源にしてください。
    既存の D1 を選ぶと、その DB にマイグレーションが実行されるため、送信前に必ず見直します。
 3. GitHub の Settings → Developer settings → GitHub Apps → New GitHub App で App を登録します。
@@ -72,10 +72,12 @@ mise run repo:hooks:check -- --all-files
    `DEV_LOGIN` の入力欄はありません。本番には設定しません。
 5. **送信前に**、自動入力されたビルド・デプロイの両コマンド欄を、
    [下のコマンド](#cloudflare-のビルドデプロイコマンド) へそれぞれ書き換えます。
-   ビルド専用の変数欄がある場合は、同じ節の手順で `SKIP_DEPENDENCY_INSTALL=1` も設定してから送信します。
+   「詳細設定」のビルド変数欄で、変数名に `SKIP_DEPENDENCY_INSTALL`、変数値に `1` を入力してから送信します。
    通常の変数 `TIME_ZONE` や秘密値 4 つの欄には追加しません。
    デプロイはデータ用と認証用の両 D1 にマイグレーションを適用してから Worker を配置します。
 6. 実際の公開 URL を App の Homepage と Callback に反映し、許可一覧の先頭の利用者でサインインします。
+   GitHub の認可はサインイン開始から **10 分以内** に済ませてください。
+   期限を過ぎて「サインインをやり直してください」と表示されたら、トップから再度サインインします。
    DB は空で始まります。「取り組みを追加」で題名と目的を入力してください。
    ID は英小文字・数字・ハイフンを使います。英語の題名からは候補が入り、日本語の題名では自分で入力します。
    作成した取り組みの「タスクを追加」で題名を入力すると、最初のタスクを作れます。工程は任意です。
@@ -122,8 +124,13 @@ Wrangler 設定から D1・KV・Durable Object を自動作成して結び付け
 手元用の `sample/dev.vars.example` はボタン用とは別にし、`DEV_LOGIN` は `vite dev` のときだけ宣言します。
 確認した公式仕様に、新規資源の選択を強制する設定は見当たりませんでした。名前と作成方法は手順 2 で確認してください。
 ボタンは GitHub App の登録・秘密値の生成・許可する利用者の判断・Custom Domain の取得は行いません。
-この構成でボタンを押して最後まで配置する実機検証は **未確認** です。
-資源作成、2 DB の移行、秘密値の反映とサインインの完了を、自分の環境で確認してください。
+2026-12-20 に、公開版のボタンから Worker 1 つ・D1 2 つ・KV 1 つを別名で新規作成し、初回配置を確認しました。
+送信前に両コマンドを下の mise のコマンドへ変更し、「詳細設定」で `SKIP_DEPENDENCY_INSTALL=1` を設定したところ、
+初回から自動依存導入がスキップされ、ビルドとデプロイは 1 回で成功しました（3 分 12 秒）。
+新規 D1 2 つへのマイグレーション計 3 件の適用、GitHub App でのサインイン、取り組みとタスクの作成、
+再読み込み後の保存、カードとガントの表示を確認しました。
+ビルド用 API トークンは同じアカウントの既存トークンが自動選択されたため、初回の新規発行は未確認です。
+既定のコマンドのまま送信した場合と、この環境での CLI・MCP 接続も未確認です。
 
 ### Cloudflare のビルド・デプロイコマンド
 
@@ -134,17 +141,12 @@ Wrangler 設定から D1・KV・Durable Object を自動作成して結び付け
 `SKIP_DEPENDENCY_INSTALL=1` は **Build variables and secrets**（ビルド変数）の設定です。
 Worker の実行時 vars や秘密値の欄とは別であり、`wrangler.jsonc` の `vars` にも追加しません。
 
-- 初回画面にビルド専用の変数欄がある場合は、送信前に設定します。先行する自動依存導入が止まり、下の `repo:install:web` で導入します。
-- 初回画面にその欄がなく、作成後にしか設定できない場合は、変数を追加せずに下の両コマンドを設定して送信します。
-  先行導入も `packageManager` により pnpm 12.18.0 で動きます。その後の `repo:install:web` は同じ lockfile で再確認します。
-  Worker 作成後、Settings → Build → Build Variables and Secrets に追加すれば、次回から先行導入を止められます。
+- 初回は「詳細設定」のビルド変数欄へ、変数名 `SKIP_DEPENDENCY_INSTALL`・変数値 `1` を送信前に入力します。
+  2026-12-20 の実機検証で、初回から先行する自動依存導入が止まり、下の `repo:install:web` で導入できることを確認しました。
+- 作成済みの Worker は、Settings → Build → Build Variables and Secrets に設定します。
 
-[Workers Builds の設定仕様](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#build-settings) には、
-Git 接続時の任意設定としてビルド変数が記載されています。
-ただし、[Deploy ボタンの仕様](https://developers.cloudflare.com/workers/platform/deploy-buttons/#best-practices) には、
-初回フォームで同じビルド変数欄を利用できるかの明記はありません。画面での有無に合わせて上の手順を使います。
-先行導入を停止する変数は [build image の仕様](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/#skip-dependency-install)、
-停止できない場合の版固定は同文書の [pnpm の選択順](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/#pnpm-version-selection) に基づきます。
+ビルド変数の設定は [Workers Builds の設定仕様](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#build-settings)、
+先行導入を停止する変数は [build image の仕様](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/#skip-dependency-install) を参照してください。
 
 ビルドコマンド欄:
 

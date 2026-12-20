@@ -248,9 +248,10 @@ def test_initial_deploy_requires_both_commands_before_submit_and_separates_varia
     assert "mise run repo:install:web && mise run repo:build" in commands[0]
     assert "mise run repo:deploy:apply" in commands[1]
     assert all("scripts/mise-run.mjs --prepare" in command for command in commands)
-    assert "作成後にしか設定できない場合" in section
+    assert "「詳細設定」のビルド変数欄" in step and "SKIP_DEPENDENCY_INSTALL" in step
+    assert "送信前に入力" in section and "変数値 `1`" in section
     assert "実行時 vars や秘密値の欄とは別" in section
-    assert "packageManager" in section and "12.18.0" in section
+    assert "作成済みの Worker" in section and "Build Variables and Secrets" in section
     assert "両コマンド欄を先に保存し、その後にビルド変数を設定" in section
 
 
