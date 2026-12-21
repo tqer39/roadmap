@@ -1,0 +1,73 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Initiative } from "../../shared/types";
+import { isoToDay } from "../lib/dates";
+import { idxOf, task } from "../lib/fixtures";
+import { HEAD_H } from "../lib/gantt";
+import { schedule } from "../lib/schedule";
+import { GanttSection } from "./gantt";
+
+const BASE = isoToDay("2026-12-14");
+const initiative: Initiative = {
+  id: "demo",
+  title: "架空の取り組み",
+  summary: null,
+  status: "active",
+  environment: null,
+  target: null,
+  links: [],
+};
+let root: Root;
+let host: HTMLDivElement;
+
+beforeEach(async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  const idx = idxOf([task(1, "in_progress"), task(2, "todo", { depends_on: ["T-1"] })]);
+  await act(async () =>
+    root.render(
+      <GanttSection
+        active={[initiative]}
+        idx={idx}
+        slots={schedule(idx, BASE)}
+        base={BASE}
+        order={[]}
+        titleOf={() => initiative.title}
+      />,
+    ),
+  );
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+// DOM エミュレーターはレイアウトを計算しないため、貼り付きの見え方は実ブラウザで確認する。
+describe("ガントの目盛り", () => {
+  it("日付と今日の目盛りを本体の横スクロールの外に分け、本体は同じ座標で目盛りの下から描く", () => {
+    const head = document.querySelector(".gview > .ghead-stick");
+    const scroll = document.querySelector(".gview > .scroll");
+    expect(head?.querySelector(".day")).toBeTruthy();
+    expect(head?.querySelector(".mon")).toBeTruthy();
+    expect(head?.textContent).toContain("今日");
+    const body = scroll?.querySelector('svg[aria-label="ガントチャート"]');
+    expect(body?.querySelector(".day, .mon, .today-l")).toBeNull();
+    expect(body?.querySelector('[data-id="T-1"]')).toBeTruthy();
+    const width = head?.querySelector("svg")?.getAttribute("width");
+    expect(body?.getAttribute("width")).toBe(width);
+    expect(body?.getAttribute("viewBox")).toMatch(new RegExp(`^0 ${HEAD_H} ${width} `));
+  });
+
+  it("本体を横にスクロールすると目盛りも同じ位置へ動く", async () => {
+    const head = document.querySelector(".ghead-stick") as HTMLDivElement;
+    const scroll = document.querySelector(".gview > .scroll") as HTMLDivElement;
+    scroll.scrollLeft = 120;
+    await act(async () => scroll.dispatchEvent(new Event("scroll")));
+    expect(head.scrollLeft).toBe(120);
+  });
+});
