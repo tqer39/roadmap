@@ -22,6 +22,21 @@ const FILTERS = [
   ["stuck", "止まっている"],
   ["ready", "次にできる"],
 ] as const;
+// 上端に貼り付く帯の高さを、その下に貼り付くガントの目盛りの位置へ渡す。帯は幅と文字サイズで折り返す。
+export function trackFiltersHeight(nav: HTMLElement | null) {
+  if (!nav) return;
+  const root = document.documentElement.style;
+  // offsetHeight は整数に丸めて目盛りが帯へわずかに潜るため、小数の境界の大きさを使う。
+  const observer = new ResizeObserver(([entry]) =>
+    root.setProperty("--filters-h", `${entry.borderBoxSize[0].blockSize}px`),
+  );
+  observer.observe(nav);
+  return () => {
+    observer.disconnect();
+    root.removeProperty("--filters-h");
+  };
+}
+
 const VIEWS = [
   ["cards", "カード"],
   ["gantt", "ガント"],
@@ -121,7 +136,7 @@ export function App() {
             ))}
           </div>
         </header>
-        <nav className="filters">
+        <nav className="filters" ref={trackFiltersHeight}>
           <span className="views">
             {VIEWS.map(([v, label]) => (
               <button type="button" key={v} aria-pressed={view === v} onClick={() => setView(v)}>

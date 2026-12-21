@@ -119,6 +119,9 @@ font-size:22px;cursor:pointer}
 .gbar select{font:inherit;padding:4px 8px;border-radius:6px;border:1px solid var(--line);
 background:var(--card);color:var(--fg)}
 .gview{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px 0}
+/* ガントの目盛りは上端に貼り付く絞り込みの帯のすぐ下で止める。--filters-h は帯の実際の高さを画面が測って入れる。 */
+.ghead-stick{position:sticky;top:var(--filters-h,0px);z-index:1;overflow:hidden;background:var(--card);
+border-bottom:1px solid var(--line)}
 .gantt text{font-size:14px;fill:var(--fg)}
 .gantt .mon{font-weight:bold;fill:var(--muted)}
 .gantt .day{font-size:12px;fill:var(--muted)}
