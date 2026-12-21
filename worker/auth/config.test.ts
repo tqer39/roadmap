@@ -67,7 +67,7 @@ describe("公開先の認証設定", () => {
     { GITHUB_OAUTH_URL: "http://github.com" },
     { GITHUB_OAUTH_URL: "not a url" },
     { GITHUB_OAUTH_URL: "https://github.com.evil.example" },
-  ])("公開先で GitHub の接続先の上書きを拒否する（%o）", async (vars) => {
+  ] as Record<string, string>[])("公開先で GitHub の接続先の上書きを拒否する（%o）", async (vars) => {
     const response = await send("/login", vars);
     expect(response.status).toBe(503);
     expect(await response.text()).toContain("GITHUB_OAUTH_URL");
@@ -76,7 +76,7 @@ describe("公開先の認証設定", () => {
   it.each([
     { GITHUB_OAUTH_URL: "", GITHUB_API_URL: "" },
     { GITHUB_OAUTH_URL: "https://github.com", GITHUB_API_URL: "https://api.github.com" },
-  ])("空や公式の宛先は拒否しない（%o）", async (vars) => {
+  ] as Record<string, string>[])("空や公式の宛先は拒否しない（%o）", async (vars) => {
     expect((await send("/login", vars)).status).toBe(302);
   });
 
