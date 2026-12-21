@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Initiative } from "../../shared/types";
+import { trackFiltersHeight } from "../App";
 import { isoToDay } from "../lib/dates";
 import { idxOf, task } from "../lib/fixtures";
 import { HEAD_H } from "../lib/gantt";
@@ -69,5 +70,34 @@ describe("ガントの目盛り", () => {
     scroll.scrollLeft = 120;
     await act(async () => scroll.dispatchEvent(new Event("scroll")));
     expect(head.scrollLeft).toBe(120);
+  });
+
+  it("目盛りの貼り付く位置に、折り返しで変わる帯の実際の高さを小数のまま渡し、外すと戻す", () => {
+    let notify: ResizeObserverCallback = () => {};
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: ResizeObserverCallback) {
+          notify = cb;
+        }
+        observe = observe;
+        disconnect = disconnect;
+      },
+    );
+    const nav = document.createElement("nav");
+    const resize = (blockSize: number) =>
+      notify([{ borderBoxSize: [{ blockSize, inlineSize: 300 }] } as unknown as ResizeObserverEntry], {} as never);
+    const cleanup = trackFiltersHeight(nav);
+    expect(observe).toHaveBeenCalledWith(nav);
+    const value = () => document.documentElement.style.getPropertyValue("--filters-h");
+    resize(54.33);
+    expect(value()).toBe("54.33px");
+    resize(199.34);
+    expect(value()).toBe("199.34px");
+    cleanup?.();
+    expect(disconnect).toHaveBeenCalled();
+    expect(value()).toBe("");
   });
 });

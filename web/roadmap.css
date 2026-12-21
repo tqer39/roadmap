@@ -1,5 +1,5 @@
 /* src/roadmap/render.py と gantt.py から移し、React 画面向けに調整したスタイル。 */
-:root{--filters-h:56px;--bg:#f6f7f9;--fg:#1d2330;--muted:#667085;--card:#fff;--line:#d9dde5;
+:root{--bg:#f6f7f9;--fg:#1d2330;--muted:#667085;--card:#fff;--line:#d9dde5;
 --run:#2563eb;--stuck:#d92d20;--ready:#079455;--idle:#98a2b3;--closed:#c0c5cf;--bar:#079455}
 @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--fg:#e6e8ec;--muted:#98a2b3;--card:#181b22;
 --line:#2c313c;--run:#5b8def;--stuck:#f97066;--ready:#32d583;--idle:#667085;--closed:#3a404c;--bar:#32d583}}
@@ -119,9 +119,8 @@ font-size:22px;cursor:pointer}
 .gbar select{font:inherit;padding:4px 8px;border-radius:6px;border:1px solid var(--line);
 background:var(--card);color:var(--fg)}
 .gview{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px 0}
-/* ガントの目盛りは上端に貼り付く絞り込みの帯のすぐ下で止める。ガントでは帯が 1 行なので高さを決めておく。 */
-body[data-view=gantt] .filters{box-sizing:border-box;height:var(--filters-h)}
-.ghead-stick{position:sticky;top:var(--filters-h);z-index:1;overflow:hidden;background:var(--card);
+/* ガントの目盛りは上端に貼り付く絞り込みの帯のすぐ下で止める。--filters-h は帯の実際の高さを画面が測って入れる。 */
+.ghead-stick{position:sticky;top:var(--filters-h,0px);z-index:1;overflow:hidden;background:var(--card);
 border-bottom:1px solid var(--line)}
 .gantt text{font-size:14px;fill:var(--fg)}
 .gantt .mon{font-weight:bold;fill:var(--muted)}
