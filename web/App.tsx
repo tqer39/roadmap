@@ -4,6 +4,7 @@ import { DepGraphSection } from "./components/dep-graph";
 import { GanttSection } from "./components/gantt";
 import { InitiativeCard } from "./components/initiative-card";
 import { PersonalTokens } from "./components/personal-tokens";
+import { StartViewToggle } from "./components/start-view-toggle";
 import { TaskDetail } from "./components/task-detail";
 import { Button } from "./components/ui/button";
 import { ZoomControls } from "./components/zoom-controls";
@@ -15,6 +16,7 @@ import { isoToDay } from "./lib/dates";
 import { detailOf } from "./lib/detail";
 import { buildIndex } from "./lib/model";
 import { schedule } from "./lib/schedule";
+import { readStartView, type View } from "./lib/start-view";
 
 const FILTERS = [
   ["all", "すべて"],
@@ -37,10 +39,10 @@ export function trackFiltersHeight(nav: HTMLElement | null) {
   };
 }
 
-const VIEWS = [
+const VIEWS: [View, string][] = [
   ["cards", "カード"],
   ["gantt", "ガント"],
-] as const;
+];
 
 function SignIn() {
   return (
@@ -56,7 +58,7 @@ function SignIn() {
 export function App() {
   const { board, loadedAt, error, signedOut, live, refresh } = useBoard();
   const [filter, setFilter] = useState<(typeof FILTERS)[number][0]>("all");
-  const [view, setView] = useState<(typeof VIEWS)[number][0]>("cards");
+  const [view, setView] = useState<View>(readStartView);
   const [zi, zoom] = useZoom();
   const [taskId, closeDetail] = useTaskHash();
   const [creation, setCreation] = useState<CreateTarget | null>(null);
@@ -143,6 +145,7 @@ export function App() {
                 {label}
               </button>
             ))}
+            <StartViewToggle />
           </span>
           <span className="cf">
             {FILTERS.map(([f, label]) => (

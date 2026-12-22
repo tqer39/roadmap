@@ -74,6 +74,7 @@ body[data-filter=ready] .card .grp:not(:has(.task.s-ready)){display:none}
 body[data-filter=running] #deps,body[data-filter=ready] #deps{display:none}
 .views,.cf{display:flex;gap:8px;flex-wrap:wrap}
 .views{padding-right:12px;margin-right:4px;border-right:1px solid var(--line)}
+.start-view{display:flex;align-items:center;gap:4px;color:var(--muted);font-size:14px;cursor:pointer}
 body[data-view=gantt] #cards-view,body[data-view=gantt] .cf,body[data-view=cards] #gantt{display:none}
 /* 詳細が全幅になる画面でも操作できるよう、倍率を変える対象の外に置く。 */
 .zoom{position:fixed;right:16px;bottom:16px;z-index:6;display:flex;gap:4px;
