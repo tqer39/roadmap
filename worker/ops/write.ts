@@ -131,9 +131,25 @@ export const WRITE_OPS: Record<string, Op> = {
     };
     setStatus(t, a.status == null ? "todo" : f.status(a.status), ctx.today);
     if (t.blocked_reason && CLOSED.includes(t.status)) t.blocked_reason = null;
+    // 外の記録（同期など）から後で写すとき、写した日を完了日にしないため。
+    if (a.completed != null) {
+      if (!CLOSED.includes(t.status)) throw new OpError(400, "completed は done・canceled のタスクだけに付けられます");
+      t.completed = f.date(a.completed, "completed");
+    }
     check(m, [t]);
     return { changes: [{ kind: "task", before: null, after: t }], result: t };
   },
+
+  /** 題名と取り組みを変える。渡したものだけを変え、ほかの欄は保つ。 */
+  edit_task: (m, a, ctx) =>
+    edit(m, a, ctx, (t) => {
+      if (a.title != null) t.title = f.text(a.title, "title");
+      if (a.initiative != null) {
+        const initiative = f.slug(a.initiative);
+        if (!m.initiatives.has(initiative)) throw new OpError(404, `取り組み ${initiative} がありません`);
+        t.initiative = initiative;
+      }
+    }),
 
   set_status: (m, a, ctx) => edit(m, a, ctx, (t) => setStatus(t, f.status(a.status), ctx.today)),
 
@@ -236,7 +252,9 @@ const ARGS: Record<string, string[]> = {
     "links",
     "handoff",
     "notes",
+    "completed",
   ],
+  edit_task: [...EDIT, "title", "initiative"],
   set_status: [...EDIT, "status"],
   block: [...EDIT, "reason"],
   unblock: EDIT,

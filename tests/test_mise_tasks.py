@@ -200,6 +200,7 @@ def test_cookie_secret_task_outputs_32_bytes_without_storing_them(runner):
             ["uv", "run", "--locked", "roadmap", "admin", "maintenance"],
             ["close", "--work-id", "fake-work"],
         ),
+        ("repo:sync", ["uv", "run", "--locked", "roadmap", "sync"], ["--config", "a b.toml"]),
         (
             "repo:secrets:sync",
             ["uv", "run", "--locked", "python", "scripts/secrets-sync"],
@@ -328,6 +329,7 @@ def test_interactive_tasks_preserve_stdin_and_terminal(runner, task, terminal):
         ("repo:migrate:check-sql", ["snapshot", "import.sql"]),
         ("repo:roadmap", ["show", "T-1"]),
         ("repo:maintenance", ["status"]),
+        ("repo:sync", ["--json"]),
     ],
 )
 def test_inherited_tasks_keep_target_checkout_directory(runner, task, args):

@@ -108,6 +108,12 @@ dir = "{{ cwd }}"
 description = "API の保守モードを操作する（管理者用）"
 run = "uv run --locked roadmap admin maintenance"
 
+[tasks."repo:sync"]
+# 親の設定を継承しても、操作の対象は実行元の checkout にする。
+dir = "{{ cwd }}"
+description = "作業の Item と GitHub の PR を写す（既定は dry-run、書き込みは --apply）"
+run = "uv run --locked roadmap sync"
+
 [tasks."repo:dev:server"]
 # 対話の入力と TTY を、元のコマンドへ直接渡す。
 raw = true

@@ -1,0 +1,28 @@
+# mise run repo:sync の設定の例。名前はすべて架空。
+# ~/.config/roadmap/sync.toml に写して使う。実際の設定はリポジトリに入れない。
+
+# Item を管理するツールの CLI。後ろに list や item list を付けて、読むためだけに呼ぶ。
+item_command = ["example-tool", "bot"]
+# 開いている PR を探す GitHub の持ち主
+owners = ["example-owner"]
+# どの routes にも合わないものを入れる取り組み。なければ最初の書き込みで作る。
+unclassified = "unclassified"
+# これより前に終わった Item と、これより前に作られた PR は、新しく写さない。
+since = 2027-01-01
+# 写さないボット（id か名前）。ほかのボットの Item を代行するだけのボットなどに使う。
+exclude_bots = ["レビュー係"]
+# Item のない PR を写さないリポジトリ
+exclude_repos = ["example-owner/sandbox"]
+
+# bots・chats・titles（題名に含む語）は上から順に見て、最初に合った取り組みへ入れる。
+# どれにも合わなければ PR の repos で決める。行き先が 2 つ以上に割れたら unclassified に入れる。
+[[routes]]
+initiative = "garden"
+repos = ["example-owner/garden"]
+chats = ["庭の相談"]
+
+[[routes]]
+initiative = "bookshelf"
+repos = ["example-owner/bookshelf", "example-owner/bookshelf-data"]
+bots = ["本棚係"]
+titles = ["本棚"]
