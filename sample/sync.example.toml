@@ -9,6 +9,9 @@ owners = ["example-owner"]
 unclassified = "unclassified"
 # これより前に終わった Item と、これより前に作られた PR は、新しく写さない。
 since = 2027-01-01
+# 任意。これより前に終わった（完了・取りやめ）、まだ写していない Item と PR を足さない。
+# 指定すると、これ以後に終わった Item のない PR も、開いている間に見られなくても足す。
+# completed_since = 2027-01-15T00:00:00+09:00
 # 写さないボット（id か名前）。ほかのボットの Item を代行するだけのボットなどに使う。
 exclude_bots = ["レビュー係"]
 # Item のない PR を写さないリポジトリ

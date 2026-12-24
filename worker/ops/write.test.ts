@@ -206,6 +206,12 @@ describe("操作の結果", () => {
     await refused("add_task", { ...task, status: "done", completed: "2026-02-30" }, /実在する日付/);
   });
 
+  it("set_status は閉じるときにだけ、渡された完了日を付ける", async () => {
+    await refused("set_status", { id: "T-7", status: "todo", completed: "2026-04-01" }, /completed は done/);
+    const done = await op("set_status", { id: "T-7", status: "done", completed: "2026-04-01" });
+    expect(done.body).toMatchObject({ status: "done", completed: "2026-04-01" });
+  });
+
   it("edit_task は題名と取り組みのうち渡したものだけを変える", async () => {
     const before = await get("/api/tasks/T-3");
     const moved = await op("edit_task", { id: "T-3", initiative: "trip" });
@@ -215,6 +221,9 @@ describe("操作の結果", () => {
     expect((await op("edit_task", { id: "T-3", title: "古い画面から", version: 1 })).status).toBe(409);
     expect((await op("edit_task", { id: "T-3", initiative: "nowhere" })).status).toBe(404);
     await refused("edit_task", { id: "T-3", title: " " }, /title/);
+    await refused("edit_task", { id: "T-3" }, /どれかを付けて/);
+    expect((await op("edit_task", { id: "T-3", notes: "同期の印" })).body).toMatchObject({ title: "新しい題名" });
+    expect((await get("/api/tasks/T-3")).notes).toBe("同期の印");
     await refused("edit_task", { id: "T-3", status: "done" }, /受け付けません/);
   });
 

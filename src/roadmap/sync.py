@@ -1,25 +1,32 @@
 """作業の Item と GitHub の PR を roadmap へ写す（一方向）。
 
-Item を管理するツールの CLI と GitHub は読むだけ。対応の印はタスクの notes に書く。notes は追加した後に変える操作が
-ないので、手元に対応表を持たなくても、どの端末からでも同じタスクを見つけられる。
+Item を管理するツールの CLI と GitHub は読むだけ。対応の印はタスクの notes に書く。notes を変えるのは同期だけなので、
+手元に対応表を持たなくても、どの端末からでも同じタスクを見つけられる。
+一度決めた対応は印だけで決まり、後からリンクが増減しても変わらない。
 """
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
 import subprocess
 import tomllib
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
 from .store import CLOSED, SLUG_RE, configuration, write_lock
 
 DEFAULT_CONFIG = "~/.config/roadmap/sync.toml"
+LOCK = "~/.local/state/roadmap/sync.lock"
 MARK_RE = re.compile(r"^同期元: (item|github-pr):(\S+)$", re.MULTILINE)
+# PR だけのタスクを、同じ PR を持つ Item のタスクへ統合した印。以後は動かさない。
+MERGED_RE = re.compile(r"^統合先: item:\S+$", re.MULTILINE)
+PR_LINE_RE = re.compile(r"^GitHub PR (\S+#\d+)$", re.MULTILINE)
 PR_URL_RE = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)(?:[/?#]|$)")
 PR_REF_RE = re.compile(r"[\w.-]+/[\w.-]+#\d+")
 # この前置きのある待ちの理由だけを同期が変える。人が書いた理由は残す。
@@ -27,6 +34,8 @@ REASON = "同期: "
 REASON_MAX = 200
 # PR が Item に紐づくまでの間に、PR だけのタスクを作らないための猶予。
 PR_GRACE_SECONDS = 24 * 60 * 60
+# 終わった PR を探す期間の上限。completed_since が古くなっても、毎回の読み取りを増やさない。
+FINISHED_PR_DAYS = 30
 
 ITEM_STATUS = {
     "planned": "todo",
@@ -39,9 +48,14 @@ ITEM_STATUS = {
 OPEN_PRS = """query($login:String!,$cursor:String){repositoryOwner(login:$login){
 repositories(first:50,after:$cursor,ownerAffiliations:OWNER){pageInfo{hasNextPage endCursor}
 nodes{nameWithOwner isArchived pullRequests(states:OPEN,first:100){pageInfo{hasNextPage}
-nodes{id number title url isDraft state createdAt author{__typename}}}}}}}"""
+nodes{id number title url isDraft state createdAt closedAt author{__typename}}}}}}}"""
 PRS_BY_ID = """query($ids:[ID!]!){nodes(ids:$ids){... on PullRequest{
-id number title url isDraft state createdAt author{__typename} repository{nameWithOwner}}}}"""
+id number title url isDraft state createdAt closedAt author{__typename}
+repository{nameWithOwner}}}}"""
+FINISHED_PRS = """query($q:String!,$cursor:String){search(type:ISSUE,query:$q,first:100,after:$cursor){
+issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{
+id number title url isDraft state createdAt closedAt author{__typename}
+repository{nameWithOwner}}}}}"""
 
 
 class ReadError(Exception):
@@ -57,6 +71,7 @@ class Settings:
     owners: list[str]
     unclassified: str
     since: date
+    completed_since: float | None
     exclude_bots: set[str]
     exclude_repos: set[str]
     routes: list[dict]
@@ -89,6 +104,7 @@ def load_settings(path: Path) -> Settings:
         "exclude_repos",
         "routes",
     }
+    known.add("completed_since")
     if extra := raw.keys() - known:
         raise SystemExit(f"同期の設定に知らない項目があります: {', '.join(sorted(extra))}")
     item_command = strings(raw, "item_command")
@@ -100,6 +116,13 @@ def load_settings(path: Path) -> Settings:
     # datetime は date の派生なので、型そのものを比べる。
     if type(raw.get("since")) is not date:
         raise SystemExit("同期の設定: since は 2027-01-01 の形の日付にしてください")
+    completed_since = raw.get("completed_since")
+    if completed_since is not None:
+        if type(completed_since) is date:
+            completed_since = datetime.combine(completed_since, datetime.min.time())
+        if not isinstance(completed_since, datetime):
+            raise SystemExit("同期の設定: completed_since は日付か日時にしてください")
+        completed_since = completed_since.timestamp()
     routes = raw.get("routes", [])
     if not isinstance(routes, list) or not all(isinstance(r, dict) for r in routes):
         raise SystemExit("同期の設定: [[routes]] の形が違います")
@@ -121,6 +144,7 @@ def load_settings(path: Path) -> Settings:
         owners=owners,
         unclassified=unclassified,
         since=raw["since"],
+        completed_since=completed_since,
         exclude_bots=set(strings(raw, "exclude_bots")),
         exclude_repos={x.lower() for x in strings(raw, "exclude_repos")},
         routes=parsed,
@@ -139,6 +163,7 @@ class Pr:
     state: str  # OPEN / MERGED / CLOSED
     draft: bool
     created: float
+    closed: float | None
     bot: bool
 
 
@@ -153,7 +178,7 @@ class Item:
     title: str
     status: str
     reason: str | None
-    closed: date | None
+    closed: float | None
     prs: dict[str, str]  # 小文字の ref → URL
 
 
@@ -161,6 +186,7 @@ class Item:
 class Source:
     items: list[Item] = field(default_factory=list)
     open_prs: dict[str, Pr] = field(default_factory=dict)
+    finished_prs: dict[str, Pr] = field(default_factory=dict)
     items_ok: bool = True
     prs_ok: bool = True
     errors: list[str] = field(default_factory=list)
@@ -230,7 +256,7 @@ def parse_item(raw: dict) -> Item:
         title=title,
         status=status,
         reason=reason,
-        closed=datetime.fromtimestamp(closed / 1000).date() if closed else None,
+        closed=closed / 1000 if closed else None,
         prs=prs,
     )
 
@@ -268,15 +294,17 @@ def read_bot(command: list[str], bot_id: str) -> tuple[list[Item], list[str]]:
     return items, errors
 
 
-def graphql(query: str, *variables: str) -> dict:
+def graphql(query: str, *variables: str, partial: bool = False) -> dict:
     data = run_json(["gh", "api", "graphql", "-f", f"query={query}", *variables])
-    if not isinstance(data.get("data"), dict):
+    # 一覧の一部だけが返ったときに、残りの PR を「無い」と扱わない。
+    if not isinstance(data.get("data"), dict) or (data.get("errors") and not partial):
         raise ReadError("GitHub の PR を読めません")
     return data["data"]
 
 
 def parse_pr(raw: dict, repo: str) -> Pr:
     author = raw["author"]
+    closed = raw["closedAt"]
     return Pr(
         id=raw["id"],
         ref=f"{repo}#{raw['number']}".lower(),
@@ -285,6 +313,7 @@ def parse_pr(raw: dict, repo: str) -> Pr:
         state=raw["state"],
         draft=raw["isDraft"],
         created=datetime.fromisoformat(raw["createdAt"]).timestamp(),
+        closed=datetime.fromisoformat(closed).timestamp() if closed else None,
         # 消えたアプリの PR は author が null になる。人の PR と確かめられないので写さない。
         bot=author is None or author["__typename"] != "User",
     )
@@ -312,12 +341,35 @@ def read_open_prs(owner: str) -> list[Pr]:
         cursor = ["-f", f"cursor={info['endCursor']}"]
 
 
+def read_finished_prs(owner: str, since: float) -> list[Pr]:
+    """since 以降に merge・close された PR。開いている間に見られなかったものを拾う。"""
+    start = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    query = f"is:pr is:closed archived:false user:{owner} closed:>={start}"
+    prs = []
+    cursor: list[str] = []
+    while True:
+        page = graphql(FINISHED_PRS, "-f", f"q={query}", *cursor)
+        try:
+            page = page["search"]
+            if page["issueCount"] > 1000:
+                raise ReadError(
+                    "終わった PR が検索の上限 1000 件を超えます。completed_since を進めてください"
+                )
+            prs += [parse_pr(x, x["repository"]["nameWithOwner"]) for x in page["nodes"]]
+            info = page["pageInfo"]
+        except (KeyError, TypeError, ValueError) as e:
+            raise ReadError("GitHub の終わった PR の一覧の形が違います") from e
+        if not info["hasNextPage"]:
+            return prs
+        cursor = ["-f", f"cursor={info['endCursor']}"]
+
+
 def read_prs_by_id(ids: list[str]) -> dict[str, Pr]:
     """同期済みの PR の今の状態。読めない PR は結果に入れない。"""
     found = {}
     for start in range(0, len(ids), 100):
         variables = [x for i in ids[start : start + 100] for x in ("-f", f"ids[]={i}")]
-        data = graphql(PRS_BY_ID, *variables)
+        data = graphql(PRS_BY_ID, *variables, partial=True)
         try:
             for node in data["nodes"]:
                 if node:
@@ -354,6 +406,10 @@ def read_source(settings: Settings) -> Source:
     try:
         for owner in settings.owners:
             src.open_prs.update({pr.ref: pr for pr in read_open_prs(owner)})
+            if settings.completed_since is not None:
+                oldest = (datetime.now() - timedelta(days=FINISHED_PR_DAYS)).timestamp()
+                finished = read_finished_prs(owner, max(settings.completed_since, oldest))
+                src.finished_prs.update({pr.ref: pr for pr in finished})
     except ReadError as e:
         src.prs_ok = False
         src.errors.append(str(e))
@@ -376,9 +432,18 @@ class Plan:
         self.skipped[why] = self.skipped.get(why, 0) + 1
 
 
+def marks(task: dict) -> list[tuple[str, str]]:
+    return MARK_RE.findall(task.get("notes") or "")
+
+
 def mark(task: dict) -> tuple[str, str] | None:
-    found = MARK_RE.search(task.get("notes") or "")
-    return (found[1], found[2]) if found else None
+    """タスクの同期元。Item が引き継いだタスクには両方の印があり、Item を優先する。"""
+    found = marks(task)
+    return next((m for m in found if m[0] == "item"), found[0] if found else None)
+
+
+def local_day(at: float) -> str:
+    return datetime.fromtimestamp(at).date().isoformat()
 
 
 def pr_refs(task: dict) -> set[str]:
@@ -427,6 +492,7 @@ def make_plan(
 ) -> Plan:
     plan = Plan(errors=list(src.errors))
     synced: dict[tuple[str, str], dict] = {}
+    known_prs = {key[1] for task in tasks for key in marks(task) if key[0] == "github-pr"}
     manual: dict[str, list[dict]] = {}  # PR の ref か題名 → 手書きのタスク
     for task in sorted(tasks, key=number):
         key = mark(task)
@@ -438,9 +504,19 @@ def make_plan(
         else:
             synced[key] = task
     pr_tasks = {k[1]: t for k, t in synced.items() if k[0] == "github-pr"}
+    current_refs = {pr.id: pr.ref for pr in src.open_prs.values()}
 
-    def change(task: dict, want: dict) -> None:
+    def own_ref(node: str) -> str | None:
+        """印の PR の今の ref。人が足したリンクは対応に使わない。"""
+        if node in current_refs:
+            return current_refs[node]
+        line = PR_LINE_RE.search(pr_tasks[node]["notes"])
+        return line[1].lower() if line else None
+
+    def change(task: dict, want: dict, closed: float | None, notes: str | None = None) -> None:
         edits = {}
+        if notes:
+            edits["notes"] = f"{task['notes']}\n{notes}"
         if want["title"] != task["title"]:
             edits["title"] = want["title"]
         # 人が選んだ取り組みを戻さないように、未分類からだけ動かす。
@@ -451,6 +527,8 @@ def make_plan(
             edits["initiative"] = want["initiative"]
         if want["status"] != task["status"]:
             edits["status"] = want["status"]
+            if closed and want["status"] in CLOSED:
+                edits["completed"] = local_day(closed)
         have = {url.lower() for url in task.get("links") or []}
         if links := [url for url in want["links"] if url.lower() not in have]:
             edits["links"] = links
@@ -466,11 +544,11 @@ def make_plan(
         else:
             plan.unchanged += 1
 
-    def add(key: str, detail: str, want: dict, completed: date | None = None) -> None:
+    def add(key: str, detail: str, want: dict, closed: float | None) -> None:
         args = {k: v for k, v in want.items() if v}
         args["notes"] = f"同期元: {key}\n{detail}"
-        if completed and want["status"] in CLOSED:
-            args["completed"] = completed.isoformat()
+        if closed and want["status"] in CLOSED:
+            args["completed"] = local_day(closed)
         plan.adds.append({"key": key, "args": args})
 
     def represented(refs, title: str, status: str) -> bool:
@@ -486,24 +564,32 @@ def make_plan(
             )
         return bool(same)
 
-    linked = {ref for item in src.items for ref in item.prs}
-    adopted: set[str] = set()
+    linked: dict[str, Item] = {}
     for item in sorted(src.items, key=lambda x: x.number):
+        for ref in item.prs:
+            linked.setdefault(ref, item)
         task = synced.get(("item", item.uid))
+        source_mark, detail = f"item:{item.uid}", f"Item #{item.number}（{item.bot}）"
+        notes = None
         if task is None:
             # 先に PR だけで載せたタスクがあれば、新しく作らずに引き継ぐ。
             candidates = [
                 (node, t)
                 for node, t in pr_tasks.items()
-                if node not in adopted and pr_refs(t) & item.prs.keys()
+                if own_ref(node) in item.prs
+                and not MERGED_RE.search(t["notes"])
+                # 終わったタスクの記録を、動いている別の作業で書き換えない。
+                and (t["status"] not in CLOSED or ITEM_STATUS[item.status] in CLOSED)
             ]
             if candidates and not src.items_ok:
                 # どの Item が引き継ぐかは、全部を読めたときだけ決める。
                 plan.skip("引き継ぎを保留（Item の一部を読めない）")
                 continue
             if candidates:
+                # 引き継いだ Item を印に残し、以後は Item のタスクとして扱う。
                 node, task = candidates[0]
-                adopted.add(node)
+                del pr_tasks[node]
+                notes = f"同期元: {source_mark}\n{detail}"
         want = {
             "title": item.title,
             "initiative": route(settings, {ref.split("#")[0] for ref in item.prs}, item),
@@ -512,37 +598,48 @@ def make_plan(
             "links": list(item.prs.values()),
         }
         if task:
-            change(task, want)
+            change(task, want, item.closed, notes)
             continue
         closed = want["status"] in CLOSED
-        if closed and (item.closed is None or item.closed < settings.since):
+        if closed and (item.closed is None or date.fromtimestamp(item.closed) < settings.since):
             plan.skip("since より前に終わった Item")
+            continue
+        if closed and item.closed < (settings.completed_since or 0):
+            plan.skip("completed_since より前に終わった Item")
             continue
         if represented(item.prs, item.title, want["status"]):
             continue
-        add(f"item:{item.uid}", f"Item #{item.number}（{item.bot}）", want, item.closed)
+        add(source_mark, detail, want, item.closed)
 
     if not src.items_ok or not src.prs_ok:
         # Item に紐づくかどうかか PR の状態が分からないので、PR だけのタスクには触らない。
         plan.skip("PR だけのタスクの同期を保留（読み取りの失敗）")
         return plan
 
-    by_id = {pr.id: pr for pr in src.open_prs.values()}
-    rest = {node: task for node, task in pr_tasks.items() if node not in adopted}
-    lookup = [n for n, t in rest.items() if n not in by_id and t["status"] not in CLOSED]
+    by_id = {pr.id: pr for pr in [*src.finished_prs.values(), *src.open_prs.values()]}
+    lookup = [n for n, t in pr_tasks.items() if n not in by_id and t["status"] not in CLOSED]
     if lookup:
         try:
             by_id.update(read_prs(lookup))
         except ReadError as e:
             plan.errors.append(str(e))
-    for node, task in rest.items():
-        if pr_refs(task) & linked:
+    for node, task in pr_tasks.items():
+        owner = linked.get(own_ref(node) or "")
+        merged = MERGED_RE.search(task["notes"])
+        if merged or owner:
             # その PR を持つ Item のタスクが別にあるので、二重に数えないように閉じる。
-            if task["status"] not in CLOSED:
-                plan.changes.append({"task": task, "edits": {"status": "canceled"}})
-            else:
+            if task["status"] in CLOSED:
                 plan.unchanged += 1
-        elif pr := by_id.get(node):
+                continue
+            edits = {"status": "canceled"}
+            if not merged:
+                edits["notes"] = f"{task['notes']}\n統合先: item:{owner.uid}"
+            plan.changes.append({"task": task, "edits": edits})
+            continue
+        pr = by_id.get(node)
+        if task["status"] in CLOSED and (pr is None or pr.state != "OPEN"):
+            plan.unchanged += 1
+        elif pr:
             change(
                 task,
                 {
@@ -552,16 +649,17 @@ def make_plan(
                     "blocked_reason": None,
                     "links": [pr.url],
                 },
+                pr.closed,
             )
-        elif task["status"] in CLOSED:
-            plan.unchanged += 1
         else:
             plan.errors.append(f"{task['id']} の PR を読めないため、変えません")
 
     since = datetime.combine(settings.since, datetime.min.time()).timestamp()
-    for pr in sorted(src.open_prs.values(), key=lambda x: (x.created, x.ref)):
+    # Item のタスクに残っているリンクも見て、Item が PR を外しても別のタスクにしない。
+    covered = linked.keys() | {r for k, t in synced.items() if k[0] == "item" for r in pr_refs(t)}
+    for pr in sorted(by_id.values(), key=lambda x: (x.created, x.ref)):
         repo = pr.ref.split("#")[0]
-        if pr.id in pr_tasks or pr.ref in linked:
+        if pr.id in known_prs or pr.ref in covered:
             continue
         if pr.bot:
             plan.skip("bot の PR")
@@ -584,6 +682,7 @@ def make_plan(
                     "blocked_reason": None,
                     "links": [pr.url],
                 },
+                pr.closed,
             )
     return plan
 
@@ -591,14 +690,14 @@ def make_plan(
 # --- 書き込み ---
 
 
-def add_task(client, key: str, args: dict) -> None:
+def create(client, op: str, key: str, args: dict) -> None:
     from .api import ApiError
 
     # 同じ同期元からは同じ操作 ID を作る。別の端末と同時に動いても 1 件しか入らない。
     for attempt in range(5):
         op_id = str(uuid5(NAMESPACE_URL, f"roadmap-sync:{key}:{attempt}"))
         try:
-            client.write("add_task", args, op_id)
+            client.write(op, args, op_id)
             return
         except ApiError as e:
             # 中止で確定した操作 ID は二度と使えないので、次の番号へ進む。
@@ -613,12 +712,12 @@ def change_task(client, task: dict, edits: dict) -> None:
         nonlocal version
         version = client.write(op, {"id": task["id"], "version": version, **args})["version"]
 
-    if fields := {k: edits[k] for k in ("title", "initiative") if k in edits}:
+    if fields := {k: edits[k] for k in ("title", "initiative", "notes") if k in edits}:
         write("edit_task", **fields)
     if "links" in edits:
         write("link", urls=edits["links"])
     if "status" in edits:
-        write("set_status", status=edits["status"])
+        write("set_status", **{k: edits[k] for k in ("status", "completed") if k in edits})
     if "blocked_reason" in edits:
         if edits["blocked_reason"]:
             write("block", reason=edits["blocked_reason"])
@@ -633,16 +732,18 @@ def apply_plan(client, settings: Settings, plan: Plan, known: set[str]) -> int:
     if settings.unclassified not in known and any(
         a["args"]["initiative"] == settings.unclassified for a in plan.adds
     ):
-        client.write(
-            "add_initiative",
-            {
-                "id": settings.unclassified,
-                "title": "未分類",
-                "summary": "取り組みを決められなかったタスク",
-            },
-        )
+        initiative = {
+            "id": settings.unclassified,
+            "title": "未分類",
+            "summary": "取り組みを決められなかったタスク",
+        }
+        try:
+            create(client, "add_initiative", f"initiative:{settings.unclassified}", initiative)
+        except SystemExit as e:
+            plan.errors.append(f"取り組み {settings.unclassified} を作れません: {e}")
+            return 0
     jobs = [(c["task"]["id"], change_task, (c["task"], c["edits"])) for c in plan.changes]
-    jobs += [(a["key"], add_task, (a["key"], a["args"])) for a in plan.adds]
+    jobs += [(a["key"], create, ("add_task", a["key"], a["args"])) for a in plan.adds]
     done = 0
     for name, func, args in jobs:
         try:
@@ -672,30 +773,52 @@ def add_parser(sub, common) -> None:
     sp.add_argument("--config", help=f"同期の設定（既定: {DEFAULT_CONFIG}）")
 
 
+@contextmanager
+def single_run():
+    """この Mac で書き込む同期を 1 つに限る。別の checkout からの起動も同じロックで止める。"""
+    path = Path(os.path.expanduser(LOCK))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as e:
+            raise SystemExit("ほかの同期が書き込み中です。終わってから実行してください") from e
+        yield
+
+
 def run(root: Path, args) -> tuple[dict, str, bool]:
     settings = load_settings(Path(os.path.expanduser(args.config or DEFAULT_CONFIG)))
     if args.apply:
-        # 読んでから書き終わるまで、同じ checkout の CLI と移行を待たせる。
-        with write_lock(root) as config:
-            return execute(config, settings, apply=True)
-    return execute(configuration(root), settings, apply=False)
+        with single_run():
+            return execute(root, settings, apply=True)
+    return execute(root, settings, apply=False)
 
 
-def execute(config: dict, settings: Settings, *, apply: bool) -> tuple[dict, str, bool]:
+def execute(root: Path, settings: Settings, *, apply: bool) -> tuple[dict, str, bool]:
     from .api import Client
 
-    if config["source"] != "api":
-        raise SystemExit('同期は source = "api" で使ってください')
-    client = Client(config)
+    def connect(config: dict) -> Client:
+        if config["source"] != "api":
+            raise SystemExit('同期は source = "api" で使ってください')
+        return Client(config)
+
+    def planned(client) -> Plan:
+        tasks = client.request("/api/tasks?all=true")
+        return make_plan(settings, src, tasks, datetime.now().timestamp())
+
+    client = connect(configuration(root))
     known = {x["id"] for x in client.request("/api/initiatives")}
     if missing := {r["initiative"] for r in settings.routes} - known:
         raise SystemExit(f"同期の設定の取り組みがありません: {', '.join(sorted(missing))}")
     src = read_source(settings)
-    # 書く直前の版を使うため、時間のかかる外の読み取りより後に読む。
-    tasks = client.request("/api/tasks?all=true")
-    plan = make_plan(settings, src, tasks, datetime.now().timestamp())
-    written = apply_plan(client, settings, plan, known) if apply else 0
-    return report(plan, settings, apply, written)
+    if not apply:
+        return report(planned(client), settings, False, 0)
+    # 時間のかかる外の読み取りが終わってから、同じ checkout の CLI と移行を待たせる。
+    # 待つ間に接続先とタスクが変わりうるので、ロックの中で読み直す。
+    with write_lock(root) as config:
+        client = connect(config)
+        plan = planned(client)
+        return report(plan, settings, True, apply_plan(client, settings, plan, known))
 
 
 def report(plan: Plan, settings: Settings, apply: bool, written: int) -> tuple[dict, str, bool]:

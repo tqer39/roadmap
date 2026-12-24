@@ -56,8 +56,13 @@ function check(m: Model, changed: Task[]): void {
   if (errors.length) throw new OpError(400, errors.join("\n"));
 }
 
-function setStatus(t: Task, status: Task["status"], today: string): void {
+/** completed は、外の記録（同期など）から後で写すとき、写した日を完了日にしないために渡す。 */
+function setStatus(t: Task, status: Task["status"], today: string, completed?: unknown): void {
   t.status = status;
+  if (completed != null) {
+    if (!CLOSED.includes(status)) throw new OpError(400, "completed は done・canceled のタスクだけに付けられます");
+    t.completed = f.date(completed, "completed");
+  }
   if (CLOSED.includes(status)) {
     t.blocked_reason = null;
     t.completed ??= today;
@@ -129,20 +134,19 @@ export const WRITE_OPS: Record<string, Op> = {
       updated_by: ctx.actor,
       updated_at: ctx.now,
     };
-    setStatus(t, a.status == null ? "todo" : f.status(a.status), ctx.today);
+    setStatus(t, a.status == null ? "todo" : f.status(a.status), ctx.today, a.completed);
     if (t.blocked_reason && CLOSED.includes(t.status)) t.blocked_reason = null;
-    // 外の記録（同期など）から後で写すとき、写した日を完了日にしないため。
-    if (a.completed != null) {
-      if (!CLOSED.includes(t.status)) throw new OpError(400, "completed は done・canceled のタスクだけに付けられます");
-      t.completed = f.date(a.completed, "completed");
-    }
     check(m, [t]);
     return { changes: [{ kind: "task", before: null, after: t }], result: t };
   },
 
-  /** 題名と取り組みを変える。渡したものだけを変え、ほかの欄は保つ。 */
+  /** 題名・取り組み・短いメモを変える。渡したものだけを変え、ほかの欄は保つ。 */
   edit_task: (m, a, ctx) =>
     edit(m, a, ctx, (t) => {
+      if (a.title == null && a.initiative == null && a.notes == null) {
+        throw new OpError(400, "title・initiative・notes のどれかを付けてください");
+      }
+      if (a.notes != null) t.notes = f.text(a.notes, "notes");
       if (a.title != null) t.title = f.text(a.title, "title");
       if (a.initiative != null) {
         const initiative = f.slug(a.initiative);
@@ -151,7 +155,7 @@ export const WRITE_OPS: Record<string, Op> = {
       }
     }),
 
-  set_status: (m, a, ctx) => edit(m, a, ctx, (t) => setStatus(t, f.status(a.status), ctx.today)),
+  set_status: (m, a, ctx) => edit(m, a, ctx, (t) => setStatus(t, f.status(a.status), ctx.today, a.completed)),
 
   block: (m, a, ctx) =>
     edit(m, a, ctx, (t) => {
@@ -254,8 +258,8 @@ const ARGS: Record<string, string[]> = {
     "notes",
     "completed",
   ],
-  edit_task: [...EDIT, "title", "initiative"],
-  set_status: [...EDIT, "status"],
+  edit_task: [...EDIT, "title", "initiative", "notes"],
+  set_status: [...EDIT, "status", "completed"],
   block: [...EDIT, "reason"],
   unblock: EDIT,
   depend: [...EDIT, "deps", "remove"],

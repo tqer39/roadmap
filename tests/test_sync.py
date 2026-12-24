@@ -1,6 +1,8 @@
 """同期の計画と読み書き。Item・PR・取り組みの名前はすべて架空。"""
 
+import fcntl
 import json
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -15,6 +17,7 @@ SETTINGS = sync.Settings(
     owners=["example-owner"],
     unclassified="unclassified",
     since=date(2027, 1, 1),
+    completed_since=None,
     exclude_bots=set(),
     exclude_repos={"example-owner/sandbox"},
     routes=[
@@ -56,17 +59,19 @@ def item(*args, **kwargs):
     return sync.parse_item(raw_item(*args, **kwargs))
 
 
-def pr(n=1, repo="example-owner/garden", state="OPEN", draft=False, created=OLD, bot=False):
+def pr(
+    n=1, repo="example-owner/garden", state="OPEN", draft=False, created=OLD, bot=False, closed=None
+):
     url = f"https://github.com/{repo}/pull/{n}"
-    return sync.Pr(f"PR_{n}", f"{repo}#{n}", url, f"変更 {n}", state, draft, created, bot)
+    return sync.Pr(f"PR_{n}", f"{repo}#{n}", url, f"変更 {n}", state, draft, created, closed, bot)
 
 
 def source(items=(), prs=(), **over):
     return sync.Source(items=list(items), open_prs={p.ref: p for p in prs}, **over)
 
 
-def plan(src, tasks=(), found=None):
-    return sync.make_plan(SETTINGS, src, list(tasks), NOW, read_prs=lambda ids: found or {})
+def plan(src, tasks=(), found=None, settings=SETTINGS):
+    return sync.make_plan(settings, src, list(tasks), NOW, read_prs=lambda ids: found or {})
 
 
 def stored(added, tid="T-1", **over):
@@ -212,13 +217,13 @@ def test_updates_follow_item_but_keep_human_edits():
     }
 
 
-def test_wait_reason_is_cleared_and_closing_leaves_it_to_server():
+def test_wait_reason_is_cleared_and_server_clears_it_on_close():
     [added] = plan(source([item(status="waiting")])).adds
     task = stored(added)
     [resumed] = plan(source([item()]), [task]).changes
     assert resumed["edits"] == {"blocked_reason": None}
     [closed] = plan(source([item(status="done")]), [task]).changes
-    assert closed["edits"] == {"status": "done"}
+    assert "blocked_reason" not in closed["edits"]
 
 
 # --- 振り分け ---
@@ -271,12 +276,64 @@ def test_item_adopts_pr_only_task_and_closes_leftover():
     assert result.adds == []
     edits = {c["task"]["id"]: c["edits"] for c in result.changes}
     assert edits["T-1"]["title"] == "作業 u1"
-    assert edits["T-2"] == {"status": "canceled"}
+    assert edits["T-1"]["notes"].endswith("\n同期元: item:u1\nItem #1（庭係）")
+    assert edits["T-2"]["status"] == "canceled"
+    assert edits["T-2"]["notes"].endswith("\n統合先: item:u1")
     # 引き継いだ後の次の実行でも同じタスクに落ち着く。
-    tasks[0] |= {"title": "作業 u1", "links": [*tasks[0]["links"], *edits["T-1"]["links"]]}
-    tasks[1]["status"] = "canceled"
-    again = plan(src, tasks)
+    again = plan(src, saved(tasks, result))
     assert again.adds == again.changes == []
+
+
+def saved(tasks, result):
+    """計画の変更を、サーバーが保存した後の形にする。"""
+    edits = {c["task"]["id"]: c["edits"] for c in result.changes}
+    out = []
+    for task in tasks:
+        edit = dict(edits.get(task["id"], {}))
+        links = [*task["links"], *edit.pop("links", [])]
+        edit.pop("completed", None)
+        out.append({**task, **edit, "links": links})
+    return out + [stored(a, f"T-{len(out) + n}") for n, a in enumerate(result.adds, 1)]
+
+
+def pr_only_tasks(*prs):
+    result = plan(source(prs=prs))
+    return [stored(a, f"T-{n}") for n, a in enumerate(result.adds, 1)]
+
+
+@pytest.mark.parametrize("has_task", [True, False])
+def test_link_added_by_human_does_not_tie_pr_task_to_another_item(has_task):
+    other = item(prs=["example-owner/garden#2"])
+    src = source([other], [pr(1), pr(2)])
+    tasks = saved([], plan(source([other], [pr(2)]))) if has_task else []
+    [mine] = pr_only_tasks(pr(1))
+    mine |= {"id": "T-9", "links": [*mine["links"], *other.prs.values()]}
+    result = plan(src, [*tasks, mine])
+    assert result.changes == []
+    assert [a["key"] for a in result.adds] == ([] if has_task else ["item:u1"])
+
+
+@pytest.mark.parametrize("left", [[], ["example-owner/garden#3"]])
+def test_adopted_task_stays_with_item_after_pr_is_unlinked(left):
+    tasks = pr_only_tasks(pr(1))
+    linked = source([item(prs=["example-owner/garden#1", *left])], [pr(1)])
+    tasks = saved(tasks, plan(linked, tasks))
+    assert tasks[0]["title"] == "作業 u1"
+    result = plan(source([item(prs=left)], [pr(1)]), tasks)
+    # 開いた PR が外れたので状態だけが Item に戻る。題名は戻らず、二重にも足さない。
+    assert result.adds == []
+    assert [c["edits"] for c in result.changes] == [{"status": "in_progress"}]
+
+
+def test_adopted_and_merged_tasks_stay_when_item_disappears():
+    tasks = pr_only_tasks(pr(1), pr(2))
+    both = ["example-owner/garden#1", "example-owner/garden#2"]
+    tasks = saved(tasks, plan(source([item(prs=both)], [pr(1), pr(2)]), tasks))
+    assert [t["status"] for t in tasks] == ["in_review", "canceled"]
+    merged = {f"PR_{n}": pr(n, state="MERGED") for n in (1, 2)}
+    for src in (source(prs=[pr(1), pr(2)]), source()):
+        result = plan(src, tasks, found=merged)
+        assert result.adds == result.changes == result.errors == []
 
 
 def test_pr_only_task_follows_merge_and_ignores_unreadable_pr():
@@ -380,6 +437,7 @@ def test_open_prs_skip_archived_and_treat_unknown_author_as_bot(monkeypatch):
             "isDraft": False,
             "state": "OPEN",
             "createdAt": "2027-01-10T00:00:00Z",
+            "closedAt": None,
             "author": author,
         }
 
@@ -430,7 +488,11 @@ class FakeClient:
         if op_id in self.ops:
             if self.ops[op_id] == "aborted":
                 raise refused(409, "op_aborted")
-            return self.ops[op_id]
+            sent, result = self.ops[op_id]
+            if sent != (op, args):
+                raise refused(409, "op_id_reused")
+            return result
+        sent = (op, args)
         if op == "add_initiative":
             return args
         if op == "add_task":
@@ -451,7 +513,7 @@ class FakeClient:
                 task |= {k: v for k, v in args.items() if k not in ("id", "version")}
         self.tasks[task["id"]] = task
         if op_id:
-            self.ops[op_id] = task
+            self.ops[op_id] = (sent, task)
         return task
 
 
@@ -466,6 +528,7 @@ def command(tmp_path, monkeypatch, capsys):
     client = FakeClient()
     monkeypatch.setattr(api, "Client", lambda config: client)
     monkeypatch.setenv("ROADMAP_ROOT", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / "roadmap.toml").write_text(
         'source = "api"\napi_url = "https://roadmap.example.com"\n'
     )
@@ -538,16 +601,141 @@ def test_confirmed_refusal_continues_and_uncertain_failure_stops(command):
 def test_aborted_operation_uses_next_id_and_replay_does_not_duplicate():
     client = FakeClient()
     args = {"title": "作業", "initiative": "garden", "status": "todo"}
-    sync.add_task(client, "item:u1", args)
-    sync.add_task(client, "item:u1", args)
-    assert len(client.tasks) == 1
+    sync.create(client, "add_task", "item:u1", args)
+    sync.create(client, "add_task", "item:u1", args)
+    with pytest.raises(api.ApiError) as raised:
+        sync.create(client, "add_task", "item:u1", {**args, "title": "変わった題名"})
+    assert raised.value.error == "op_id_reused" and len(client.tasks) == 1
     [op_id] = client.ops
     client.ops[op_id] = "aborted"
-    sync.add_task(client, "item:u1", args)
+    sync.create(client, "add_task", "item:u1", args)
     assert len(client.ops) == 2
 
 
+def test_second_apply_is_refused_while_first_is_running(command, tmp_path):
+    lock = tmp_path / ".local/state/roadmap/sync.lock"
+    lock.parent.mkdir(parents=True)
+    with lock.open("a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        code, _ = command["run"]("--apply")
+        assert "ほかの同期" in code and command["client"].calls == []
+        assert command["run"]()[0] == 0  # dry-run は止めない
+    assert command["run"]("--apply")[0] == 0
+
+
+def test_failed_unclassified_initiative_is_reported(command):
+    command["client"].fail["add_initiative"] = refused(409, "conflict")
+    code, data = command["run"]("--apply")
+    assert code == 1 and data["counts"]["written"] == 0 and len(data["errors"]) == 1
+    assert command["run"]("--apply")[1]["counts"]["written"] == 2
+
+
+# --- 完了日と completed_since ---
+
+
+def at(day, hour=0):
+    return datetime(2027, 1, day, hour).timestamp()
+
+
+def test_closing_uses_original_dates():
+    [item_added] = plan(source([item()])).adds
+    [pr_added] = plan(source(prs=[pr(1)])).adds
+    tasks = [stored(item_added), stored(pr_added, "T-2")]
+    done = item(status="done", closedAt=at(12) * 1000)
+    result = plan(source([done]), tasks, found={"PR_1": pr(1, state="MERGED", closed=at(13))})
+    assert [c["edits"] for c in result.changes] == [
+        {"status": "done", "completed": "2027-01-12"},
+        {"status": "done", "completed": "2027-01-13"},
+    ]
+
+
+def test_closed_pr_task_is_not_rewritten_by_later_open_item():
+    [task] = pr_only_tasks(pr(1))
+    task["status"] = "done"
+    result = plan(source([item(prs=["example-owner/garden#1"])]), [task])
+    assert result.changes == [] and [a["key"] for a in result.adds] == ["item:u1"]
+
+
+def test_completed_since_skips_only_work_finished_before_it():
+    def done(uid, n, day, hour, status="done"):
+        return item(uid, n, status, closedAt=at(day, hour) * 1000)
+
+    items = [
+        done("before", 1, 15, 8),
+        done("exact", 2, 15, 9),
+        done("after", 3, 16, 0, "canceled"),
+        item("open", 4),
+    ]
+    finished = pr(1, state="MERGED", closed=at(16))
+    src = source(items, [pr(2)], finished_prs={finished.ref: finished})
+    settings = replace(SETTINGS, completed_since=at(15, 9))
+    result = plan(src, settings=settings)
+    assert {a["key"]: a["args"].get("completed") for a in result.adds} == {
+        "item:exact": "2027-01-15",
+        "item:after": "2027-01-16",
+        "item:open": None,
+        "github-pr:PR_1": "2027-01-16",
+        "github-pr:PR_2": None,
+    }
+    assert len(plan(source(items, [pr(2)])).adds) == 5  # 未指定なら前のまま
+
+
+def test_completed_since_still_updates_synced_task():
+    [added] = plan(source([item()])).adds
+    done = source([item(status="done", closedAt=at(12) * 1000)])
+    settings = replace(SETTINGS, completed_since=at(15))
+    [change] = plan(done, [stored(added)], settings=settings).changes
+    assert change["edits"]["status"] == "done"
+
+
+def test_finished_prs_are_read_only_with_completed_since(monkeypatch):
+    queries = []
+    monkeypatch.setattr(sync, "read_items", lambda *args: {"bots": []})
+    monkeypatch.setattr(sync, "read_open_prs", lambda owner: [])
+
+    def search(query, *variables):
+        queries.append(variables)
+        return {"search": {"issueCount": 0, "pageInfo": {"hasNextPage": False}, "nodes": []}}
+
+    monkeypatch.setattr(sync, "graphql", search)
+    assert sync.read_source(SETTINGS).prs_ok and queries == []
+    recent = datetime.now().timestamp() - 3600
+    sync.read_source(replace(SETTINGS, completed_since=recent))
+    sync.read_source(replace(SETTINGS, completed_since=0))
+    assert all("user:example-owner closed:>=" in q[1] for q in queries) and len(queries) == 2
+    assert "1970" not in queries[1][1]  # 古い指定でも 30 日前まで
+
+
+def test_partial_graphql_response_is_an_error(monkeypatch):
+    monkeypatch.setattr(sync, "run_json", lambda command: {"data": {"x": 1}, "errors": [{}]})
+    with pytest.raises(sync.ReadError):
+        sync.graphql("query")
+    assert sync.graphql("query", partial=True) == {"x": 1}
+
+
 # --- 設定 ---
+
+
+@pytest.mark.parametrize(
+    ("value", "want"),
+    [
+        ("2027-01-15", datetime(2027, 1, 15).timestamp()),
+        ("2027-01-15T09:00:00", datetime(2027, 1, 15, 9).timestamp()),
+        ("2027-01-15T09:00:00Z", datetime(2027, 1, 15, 9, tzinfo=UTC).timestamp()),
+        ('"2027-01-15"', None),
+        ("09:00:00", None),
+    ],
+)
+def test_completed_since_setting(tmp_path, value, want):
+    path = tmp_path / "sync.toml"
+    path.write_text(
+        f'item_command = ["x"]\nowners = ["a"]\nsince = 2027-01-01\ncompleted_since = {value}'
+    )
+    if want is None:
+        with pytest.raises(SystemExit, match="completed_since"):
+            sync.load_settings(path)
+    else:
+        assert sync.load_settings(path).completed_since == want
 
 
 def test_sample_settings_are_valid():

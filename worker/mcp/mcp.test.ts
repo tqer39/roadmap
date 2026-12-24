@@ -303,6 +303,19 @@ describe("MCP サーバー", () => {
       { actor: `github:1/mcp:${grant.clientId}`, op: "set_status" },
     ]);
 
+    // 完了日は落とさずに操作の層へ渡す
+    const added = await client.callTool({
+      name: "add_task",
+      arguments: {
+        op_id: crypto.randomUUID(),
+        initiative: "garden",
+        title: "苗",
+        status: "done",
+        completed: "2026-04-01",
+      },
+    });
+    expect(json(added)).toMatchObject({ status: "done", completed: "2026-04-01" });
+
     // 操作の層の検証もそのまま通る（版が違えば断る）
     const stale = await client.callTool({
       name: "block",
