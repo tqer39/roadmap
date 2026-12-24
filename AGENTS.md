@@ -47,6 +47,9 @@ mise run repo:roadmap -- validate --json
 API にない編集は対応する操作を実装してから行う。
 Issue・PR の URL は対応するタスクへ記録する。依頼で別担当に任せた場合は更新しない。
 
+`notes` に `同期元: ` があるタスクは `mise run repo:sync`（[README](README.md#作業の-item-と-pr-を自動で写す)）が更新する。
+題名・状態は手で変えず、元の Item か GitHub の PR を変える。本番への `--apply` は依頼された場合だけ行う。
+
 - `status`: backlog / todo / in_progress / in_review / done / canceled。
 - `depends_on`: 先に done が必要なタスク。循環・不存在・親子間の依存は禁止。
 - `blocked_reason`: 人や外部の待ち。解消したら `unblock`。
@@ -63,6 +66,7 @@ Issue・PR の URL は対応するタスクへ記録する。依頼で別担当�
 - `web/`: React の画面。`GET /api/board` と `/api/live` の通知で取り直す。
 - `shared/`: 共通の型。`migrations/data/` と `migrations/auth/`: 表の定義。
 - `sample/seed.sql`: 架空のデータ。開発とテストだけに使い、本番へ自動投入しない。
+- `src/roadmap/sync.py`: 作業の Item と GitHub の PR からの同期。設定の実物はリポジトリの外に置く。
 - `src/roadmap/`: CLI。YAML はサンプル・テスト・移行・退避だけに残す。
 - `schema/roadmap.schema.json`: YAML の形。YAML のテストには `source = "yaml"` を明示する。
 

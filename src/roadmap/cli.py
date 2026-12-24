@@ -10,7 +10,7 @@ import webbrowser
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import admin, render
+from . import admin, render, sync
 from .schedule import schedule, today
 from .store import (
     CLOSED,
@@ -600,6 +600,7 @@ def build_parser() -> argparse.ArgumentParser:
     json_only = argparse.ArgumentParser(add_help=False)
     json_only.add_argument("--json", action="store_true", help="JSON で出力する")
     admin.add_parsers(sub, json_only)
+    sync.add_parser(sub, json_only)
     return p
 
 
@@ -612,6 +613,12 @@ def main(argv: list[str] | None = None) -> None:
         # 移行と保守は、向き先（source）や検証によらずに動かす（移行の途中で使うため）。
         data, human = admin.run(root, args)
         out(args, data, human)
+        return
+    if args.cmd == "sync":
+        data, human, ok = sync.run(root, args)
+        out(args, data, human)
+        if not ok:
+            sys.exit(1)
         return
     writing = args.cmd in {
         "add",

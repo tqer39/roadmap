@@ -21,6 +21,13 @@ class UncertainResponse(SystemExit):
     """応答を失い、書き込みの成否を確かめられない。"""
 
 
+class ApiError(SystemExit):
+    """サーバーが理由を付けて断り、書き込まれていないことが確かな失敗。"""
+
+    status: int
+    error: str
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         # 別のホストに Bearer を渡さず、POST の GET への変更も防ぐ。
@@ -140,10 +147,12 @@ class Client:
                         message = "JSON でない応答です。アプリの手前の入口が返した可能性があります。接続先と入口の設定を確認してください"
                 if isinstance(detail, dict) and detail.get("error") == "version_conflict":
                     message += "。読み直してから実行してください"
-                failure = SystemExit if confirmed else UncertainResponse
-                raise failure(
+                failure = (ApiError if confirmed else UncertainResponse)(
                     f"API エラー（HTTP {e.code}）: {message.replace(self.token, '[秘匿]')}"
-                ) from e
+                )
+                if isinstance(failure, ApiError):
+                    failure.status, failure.error = e.code, error
+                raise failure from e
             except (OSError, HTTPException) as e:
                 if attempt:
                     raise UncertainResponse(

@@ -32,6 +32,7 @@ const opId = z
   .uuid()
   .describe("やり直しで二重に書かないための UUID（必須）。応答が届かず送り直すときは同じ値を使う");
 const nullableText = z.string().nullable().optional();
+const completed = z.string().optional().describe("完了日（YYYY-MM-DD）。done・canceled だけ。省くと今日");
 const phase = z.enum(PHASES).describe(`工程（${PHASES.join(" → ")}）。status とは独立`);
 const workspace = z.object({ repo: z.string(), branch: z.string(), path: z.string().optional() });
 
@@ -68,9 +69,10 @@ const WRITE_TOOLS: Record<string, { description: string; input: z.ZodRawShape }>
         .object({ context: z.string().optional(), next_step: z.string().optional(), workspace: workspace.optional() })
         .optional(),
       notes: z.string().optional(),
+      completed,
     },
   },
-  set_status: { description: "状態を変える", input: { id, version, status: z.string() } },
+  set_status: { description: "状態を変える", input: { id, version, status: z.string(), completed } },
   block: { description: "人・外部待ちの理由を付ける", input: { id, version, reason: z.string() } },
   unblock: { description: "待ちの理由を外す", input: { id, version } },
   depend: {
