@@ -2,6 +2,7 @@
 
 import fcntl
 import json
+import random
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -9,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from roadmap import api, cli, sync
+from roadmap.store import graph_errors
 
 NOW = datetime(2027, 1, 20, tzinfo=UTC).timestamp()
 OLD = datetime(2027, 1, 10, tzinfo=UTC).timestamp()
@@ -518,6 +520,11 @@ class FakeClient:
                 )
             else:
                 task |= {k: v for k, v in args.items() if k not in ("id", "version")}
+        # サーバーは、1 回の書き込みごとに変えた後の全体を検証する。
+        if errors := graph_errors(
+            {k: (t, None) for k, t in (self.tasks | {task["id"]: task}).items()}
+        ):
+            raise refused(400, "\n".join(errors))
         self.tasks[task["id"]] = task
         if op_id:
             self.ops[op_id] = (sent, task)
@@ -954,6 +961,11 @@ def detail(n, blocked_by=(), children=(), prs=(), blocks=(), **section):
     return {"ok": True, "result": {"issue": {"id": f"issue-{n}"}, "meta": meta, **parts}}
 
 
+def with_meta(answer, **over):
+    answer["result"]["meta"] |= over
+    return answer
+
+
 def read_and_plan(monkeypatch, answer, tasks, items=None, settings=WITH_LINEAR, **fake):
     """Item は 1 件読めて、Linear が answer を返すときの計画。"""
     linear = answer if isinstance(answer, FakeLinear) else FakeLinear(answer, **fake)
@@ -1267,6 +1279,8 @@ def test_edges_are_kept_unless_removal_is_certain(monkeypatch, broken):
         detail(2),  # 別の Issue
         detail(1, capReached=True),
         detail(1, children=[2], returned=2),
+        with_meta(detail(1), partial=True),
+        with_meta(detail(1), includeErrors=[{}]),
     ],
 )
 def test_unreadable_detail_keeps_edges_and_updates_the_rest(monkeypatch, answer):
@@ -1286,6 +1300,15 @@ def test_details_stop_after_repeated_failures(monkeypatch):
     result = read_and_plan(monkeypatch, linear, [])
     assert len(linear.read) < 20 and "残り" in result.errors[-1]
     assert len(result.adds) == 41  # 題名・状態は写せる
+
+
+def test_a_few_unreadable_details_do_not_stop_the_rest(monkeypatch):
+    rows = [raw_issue(n) for n in range(1, 41)]
+    details = {f"ABC-{n}": sync.ReadError("失敗") for n in (*range(1, 6), 20, 30)}
+    monkeypatch.setattr(sync, "LINEAR_READERS", 1)
+    linear = FakeLinear(linear_page(*rows), details)
+    result = read_and_plan(monkeypatch, linear, [])
+    assert len(linear.read) == 40 and len(result.errors) == 7
 
 
 def test_only_open_and_recent_issues_are_read_in_detail(monkeypatch):
@@ -1319,6 +1342,144 @@ def test_edges_roadmap_refuses_are_reported_not_failed(monkeypatch):
     assert found["T-5"] == {"depends_on": ["T-1"]} and "T-4" not in found
     after = [t | found.get(t["id"], {}) for t in tasks]
     assert edges(read_and_plan(monkeypatch, page, after, details=details)) == {}
+
+
+def rewire(command, tmp_path, before, blocked_by, children):
+    """roadmap が before の辺を持ち、Linear が後の形を返す状態にする。番号は Issue と T で同じ。"""
+    path = tmp_path / "sync.toml"
+    if "\n[linear]\nenabled = true" not in path.read_text():
+        path.write_text(
+            path.read_text() + '\n[linear]\nenabled = true\ncommand = ["x"]\nteam = "ABC"\n'
+        )
+    client = command["client"]
+    client.tasks = {
+        t["id"]: t | {"depends_on": [], "parent": None} | before.get(n, {})
+        for n, t in enumerate(linked(*range(1, 6)), 1)
+    }
+    issues = [detailed(n) for n in range(1, 6)]
+    client.tasks["T-6"] = manual("T-6", title="Linear 以外") | {"depends_on": [], "parent": None}
+    client.tasks["T-6"] |= before.get(6, {})
+    for n, x in enumerate(issues, 1):
+        x.blocked_by = {f"issue-{b}" for b in blocked_by.get(n, ())}
+        x.children = {f"issue-{c}" for c in children.get(n, ())}
+    command["source"] = source(issues=issues, unarchived={x.id for x in issues})
+    return client
+
+
+def shape(client):
+    return {
+        n: (sorted(t["depends_on"]), t["parent"])
+        for n in range(1, 7)
+        if (t := client.tasks[f"T-{n}"])["depends_on"] or t["parent"]
+    }
+
+
+@pytest.mark.parametrize(
+    ("before", "blocked_by", "children", "after"),
+    [
+        # 親を外し、元の親を待つ。
+        ({1: {"parent": "T-2"}}, {1: [2]}, {}, {1: (["T-2"], None)}),
+        # 別の親へ移し、元の親を待つ。
+        ({1: {"parent": "T-2"}}, {1: [2]}, {3: [1]}, {1: (["T-2"], "T-3")}),
+        # 依存を外し、その相手の子になる。
+        ({1: {"depends_on": ["T-2"]}}, {}, {2: [1]}, {1: ([], "T-2")}),
+        # 待っていた相手の親になる。
+        ({1: {"depends_on": ["T-2"]}}, {}, {1: [2]}, {2: ([], "T-1")}),
+        # 親子が入れ替わる。番号の順によらない。
+        ({1: {"parent": "T-2"}}, {}, {1: [2]}, {2: ([], "T-1")}),
+        ({2: {"parent": "T-1"}}, {}, {2: [1]}, {1: ([], "T-2")}),
+        # 依存の向きが入れ替わる。
+        ({1: {"depends_on": ["T-2"]}}, {2: [1]}, {}, {2: (["T-1"], None)}),
+        ({2: {"depends_on": ["T-1"]}}, {1: [2]}, {}, {1: (["T-2"], None)}),
+        # 3 つの親子の並びが逆になる。
+        (
+            {1: {"parent": "T-2"}, 2: {"parent": "T-3"}},
+            {},
+            {1: [2], 2: [3]},
+            {2: ([], "T-1"), 3: ([], "T-2")},
+        ),
+    ],
+)
+def test_rewired_edges_settle_in_one_run(command, tmp_path, before, blocked_by, children, after):
+    client = rewire(command, tmp_path, before, blocked_by, children)
+    code, data = command["run"]("--apply")
+    assert (code, data["errors"], shape(client)) == (0, [], after)
+    assert command["run"]("--apply")[1]["counts"]["change"] == 0
+
+
+def valid(edges):
+    tasks = {
+        f"T-{n}": {"id": f"T-{n}", "depends_on": [f"T-{d}" for d in deps], "parent": p and f"T-{p}"}
+        for n, (deps, p) in edges.items()
+    }
+    return not graph_errors({k: (t, None) for k, t in tasks.items()})
+
+
+def random_edges(rng, size, allowed=valid):
+    """1〜size の辺を、allowed が通すものだけ足していく。"""
+    out = {n: ([], None) for n in range(1, size + 1)}
+    for _ in range(rng.randint(1, 9)):
+        a, b = rng.sample(range(1, size + 1), 2)
+        deps, parent = out[a]
+        new = ([*deps, b], parent) if rng.random() < 0.5 and b not in deps else (deps, b)
+        if allowed(out | {a: new}):
+            out[a] = new
+    return out
+
+
+@pytest.mark.parametrize("mode", ["正しい形", "書けない形も含む"])
+def test_any_rewiring_settles(command, tmp_path, mode):
+    """どの形からどの形へ変わっても 1 回で揃い、Linear 以外（6）が相手の辺は残る。"""
+    rng = random.Random(mode)
+    exact = 0
+    for _ in range(300):
+        old = random_edges(rng, 6)
+        new = random_edges(rng, 5, valid if mode == "正しい形" else lambda edges: True)
+        before = {
+            n: {"depends_on": [f"T-{d}" for d in deps], "parent": p and f"T-{p}"}
+            for n, (deps, p) in old.items()
+        }
+        children = {n: [c for c in new if new[c][1] == n] for n in new}
+        client = rewire(
+            command, tmp_path, before, {n: deps for n, (deps, _) in new.items()}, children
+        )
+        case = (old, new)
+        code, data = command["run"]("--apply")
+        assert (code, data["errors"]) == (0, []), case
+        assert command["run"]("--apply")[1]["counts"]["change"] == 0, case
+        tasks = client.tasks
+        assert (tasks["T-6"]["depends_on"], tasks["T-6"]["parent"]) == tuple(before[6].values())
+        for n in new:
+            assert ("T-6" in tasks[f"T-{n}"]["depends_on"]) == (6 in old[n][0]), case
+            assert old[n][1] != 6 or tasks[f"T-{n}"]["parent"] == "T-6", case
+        if not data["linear"]["notices"]:
+            exact += 1
+            for n, (deps, parent) in new.items():
+                task = tasks[f"T-{n}"]
+                assert {*task["depends_on"]} - {"T-6"} == {f"T-{d}" for d in deps}, case
+                assert old[n][1] == 6 or task["parent"] == (parent and f"T-{parent}"), case
+    assert exact > 50
+
+
+def test_current_parent_is_kept_when_the_new_one_cannot_be_written(command, tmp_path):
+    # T-1 が T-3 を待つので、T-3 を T-1 の子にはできない。今の親 T-4 を残す。
+    client = rewire(command, tmp_path, {3: {"parent": "T-4"}}, {1: [3]}, {1: [3]})
+    code, data = command["run"]("--apply")
+    assert code == 0 and len(data["linear"]["notices"]) == 1
+    assert shape(client) == {1: (["T-3"], None), 3: ([], "T-4")}
+    assert command["run"]("--apply")[1]["counts"]["change"] == 0
+
+
+def test_refused_removal_skips_only_that_task(command, tmp_path):
+    client = rewire(command, tmp_path, {1: {"depends_on": ["T-2"]}}, {3: [4]}, {4: [5]})
+    command["source"].issues[0].title = command["source"].issues[4].title = "新しい題名"
+    client.fail["depend"] = refused(400, "invalid")
+    code, data = command["run"]("--apply")
+    assert code == 1 and len(data["errors"]) == 1 and data["errors"][0].startswith("T-1:")
+    assert data["counts"]["written"] == 2  # T-3 と T-5
+    assert shape(client) == {1: (["T-2"], None), 3: (["T-4"], None), 5: ([], "T-4")}
+    assert command["run"]("--apply")[0] == 0 and 1 not in shape(client)
+    assert command["run"]("--apply")[1]["counts"]["change"] == 0
 
 
 # --- 不正な値で止まらない ---
@@ -1357,10 +1518,7 @@ def test_refused_edge_does_not_stop_other_tasks(command, tmp_path):
         path.read_text() + '\n[linear]\nenabled = true\ncommand = ["x"]\nteam = "ABC"\n'
     )
     client = command["client"]
-    client.tasks = {
-        t["id"]: t | {"depends_on": [], "parent": None}
-        for t in linked(1, 2, 3, T_3={"parent": "T-1"})
-    }
+    client.tasks = {t["id"]: t | {"depends_on": [], "parent": None} for t in linked(1, 2, 3)}
     client.tasks["T-1"]["depends_on"] = ["T-3"]
     issues = [issue(n) for n in (1, 2, 3)]
     for x in issues:
@@ -1369,7 +1527,8 @@ def test_refused_edge_does_not_stop_other_tasks(command, tmp_path):
     command["source"] = source(issues=issues, unarchived={x.id for x in issues})
     client.fail["depend"] = refused(400, "invalid")
     code, data = command["run"]("--apply")
-    assert code == 1 and len(data["errors"]) == 1  # サーバーが断っても、次の回で落ち着く
+    # 外せなかった T-1 と、そのために子にできない T-3 だけを知らせ、次の回で落ち着く。
+    assert code == 1 and [e[:4] for e in data["errors"]] == ["T-1:", "T-3:"]
     code, data = command["run"]("--apply")
     assert code == 0 and client.tasks["T-1"]["depends_on"] == ["T-2"]
     assert command["run"]()[1]["counts"]["change"] == 0
@@ -1402,7 +1561,7 @@ def test_item_with_issue_url_joins_the_issue_task():
     [added] = linear_plan([detailed()], items=[work]).adds
     assert added["key"] == "linear:issue-1" and GARDEN_PR + "1" in added["args"]["links"]
     # Linear を読めない回も、印とリンクから同じ合流を保つ。
-    kept = linear_plan([], [linked_task()], items=[work])
+    kept = linear_plan([], [linked_task()], items=[work], issues_ok=False)
     assert kept.adds == kept.changes == [] and kept.linear.joined == 1
 
 
@@ -1457,6 +1616,80 @@ def test_pr_only_task_joins_the_issue_task():
     assert [a["key"] for a in result.adds] == ["github-pr:PR_2"]
     again = linear_plan([detailed(prs=[1])], saved(tasks, result)[:2], prs=[pr(1)])
     assert again.adds == again.changes == []
+
+
+@pytest.mark.parametrize("broken", ["詳細", "一覧", "一覧の一部"])
+def test_work_waits_while_a_new_issue_is_unreadable(monkeypatch, broken):
+    recent = datetime.now(UTC).isoformat()
+    page = linear_page(raw_issue(1, updatedAt=recent))
+    fake = {"details": {"ABC-1": sync.ReadError("時間切れ")}} if broken == "詳細" else {}
+    if broken == "一覧":
+        page = sync.ReadError("時間切れ")
+    elif broken == "一覧の一部":
+        page = linear_page(truncated=True)
+        fake["teams"] = ("ABC",)
+    works = [item("u1", 1, prs=["example-owner/garden#1"]), item_for_issue("u2", 2), item("u3", 3)]
+    # 実際の時刻で判断するため、計画の「今」も合わせる。
+    monkeypatch.setattr("test_sync.NOW", datetime.now().timestamp())
+    result = read_and_plan(monkeypatch, page, [], items=works, **fake)
+    keys = [a["key"] for a in result.adds]
+    # 一覧で URL の合う Item は、詳細が読めなくても合流できる。
+    assert keys == (["linear:issue-1", "item:u3"] if broken == "詳細" else ["item:u3"])
+    waits = result.skipped["Linear の一部を読めないため追加を待つ Item"]
+    assert waits == (1 if broken == "詳細" else 2)
+    # 読めたら、同じ PR の Item は合流する。
+    page = linear_page(raw_issue(1, updatedAt=recent))
+    details = {"ABC-1": detail(1, prs=[GARDEN_PR + "1"])}
+    result = read_and_plan(monkeypatch, page, [], items=works, details=details)
+    assert [a["key"] for a in result.adds] == ["linear:issue-1", "item:u3"]
+    assert result.linear.joined == 2
+
+
+def test_work_does_not_wait_forever_for_an_unreadable_issue():
+    work, change = item(prs=["example-owner/garden#1"]), pr(2)
+    old, new = (NOW - 25 * 3600, NOW - 23 * 3600)
+    for updated, want in ((old, ["item:u1", "github-pr:PR_2"]), (new, [])):
+        stuck = replace(issue(), updated=updated)
+        result = linear_plan([stuck], [linked_task()], items=[work], prs=[change])
+        assert [a["key"] for a in result.adds] == want
+
+
+def test_task_of_a_deleted_issue_follows_the_moving_item():
+    links = ["https://linear.app/example/issue/ABC-1", GARDEN_PR + "1"]
+    task = linked_task(links=links, status="done")
+    work = item(prs=["example-owner/garden#1"])
+    [change] = linear_plan([], [task], items=[work]).changes
+    assert change["edits"] == {"status": "in_progress"}
+    task["status"] = "in_progress"
+    again = linear_plan([], [task], items=[work])
+    assert again.adds == again.changes == [] and "ABC-1" in again.linear.notices[0]
+    # 終わっても、Issue の残りがあるか分からないので閉じずに示す。
+    after = linear_plan([], [task], items=[item(status="done", prs=["example-owner/garden#1"])])
+    assert after.changes == [] and after.linear.stale[0]["id"] == "T-9"
+    # 一覧を読めなかっただけなら変えない。
+    task["status"] = "todo"
+    assert linear_plan([], [task], items=[work], issues_ok=False).changes == []
+
+
+def test_tasks_waiting_for_a_joined_item_task_are_listed():
+    [added] = plan(source([item(prs=["example-owner/garden#1"])])).adds
+    tasks = [
+        linked_task(),
+        stored(added, "T-1"),
+        manual("T-2", title="次の作業") | {"depends_on": ["T-1"]},
+        manual("T-3", title="済んだ作業", status="done") | {"depends_on": ["T-1"]},
+    ]
+    result = linear_plan([detailed(prs=[1])], tasks, items=[item(prs=["example-owner/garden#1"])])
+    [notice] = result.linear.notices
+    assert notice.startswith("T-2 は") and "T-1" in notice and "ABC-1" in notice
+    assert "T-2" not in {c["task"]["id"] for c in result.changes}
+
+
+def test_task_marked_both_by_item_and_linear_is_not_offered_for_linking():
+    """印が Item と Linear の両方にあるタスクを、題名で手書きと数えない。"""
+    [added] = plan(source([item(title="計画 2")])).adds
+    result = linear_plan([detailed(2)], [stored(added, "T-1")], items=[item(title="計画 2")])
+    assert [a["key"] for a in result.adds] == ["linear:issue-2"]
 
 
 def test_pr_attached_to_an_issue_is_not_added_as_its_own_task():
