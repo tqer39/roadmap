@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { isoToDay } from "./dates";
 import { components, layoutGraph } from "./dep-graph";
 import { idxOf, must, task } from "./fixtures";
-import { BAR_H, ganttViews, LABEL_W, layoutGantt, tree, visibleTasks } from "./gantt";
+import { BAR_H, compactGeometry, type Group, ganttViews, LABEL_W, layoutGantt, tree, visibleTasks } from "./gantt";
 import { schedule } from "./schedule";
 
 const BASE = isoToDay("2026-12-12");
@@ -165,5 +165,29 @@ describe("依存の図", () => {
     const i = idxOf(ts);
     const comp = components(i)[0];
     expect(layoutGraph(comp, i).pos.size).toBe(n);
+  });
+});
+
+describe("スマホの配置", () => {
+  const groups: Group[] = [["demo", ["T-1", "T-2"]]];
+  const idx = idxOf([task(1, "in_progress"), task(2, "todo", { depends_on: ["T-1"] })]);
+  const slots = schedule(idx, BASE);
+
+  it("題名の欄を取らず、依存の線は題名の行を横切らずに棒の間の隙間で折り返す", () => {
+    const g = layoutGantt(groups, idx, slots, BASE, [], undefined, compactGeometry(12));
+    if (g.empty) throw new Error("空です");
+    // 今日の前に 16 日（190px 分）の余白があるだけで、題名の欄はない
+    expect(g.todayX).toBe(16 * 12);
+    const [a, b] = g.rows;
+    const bend = Number(g.deps[0].path.match(/ V([\d.]+)/)?.[1]);
+    expect(bend).toBeGreaterThan(a.cy + 7);
+    expect(bend).toBeLessThanOrEqual(b.y);
+  });
+
+  it("出すタスクがなくても、取り組みの見出しは残す", () => {
+    const g = layoutGantt([["demo", []]], idx, slots, BASE, [], undefined, compactGeometry(4));
+    expect(g.empty).toBe(false);
+    if (!g.empty) expect(g.width - g.todayX).toBeGreaterThanOrEqual(700);
+    expect(layoutGantt([["demo", []]], idx, slots, BASE, []).empty).toBe(true);
   });
 });
