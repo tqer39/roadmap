@@ -49,7 +49,9 @@ function SignIn() {
     <main style={{ padding: 24 }}>
       <h1>Roadmap</h1>
       <p>
-        <a href={`/login?next=${encodeURIComponent(location.pathname)}`}>GitHub でサインイン</a>
+        <a className="sign-in" href={`/login?next=${encodeURIComponent(location.pathname)}`}>
+          GitHub でサインイン
+        </a>
       </p>
     </main>
   );
@@ -174,6 +176,7 @@ export function App() {
                   model={model(i)}
                   idx={idx}
                   order={order}
+                  filter={filter}
                   onAddTask={() => setCreation({ kind: "task", id: i.id, title: i.title })}
                 />
               ))}
@@ -188,6 +191,7 @@ export function App() {
                       model={model(i)}
                       idx={idx}
                       order={order}
+                      filter={filter}
                       onAddTask={() => setCreation({ kind: "task", id: i.id, title: i.title })}
                     />
                   ))}
