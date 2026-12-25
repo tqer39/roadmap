@@ -214,9 +214,10 @@ header.top>:not(h1,button){flex-basis:100%;margin:0}
 .stat b{font-size:18px}
 /* 上に貼り付く帯は、表示の切り替えと絞り込みを 1 行ずつに収める */
 .filters{padding:4px 16px;gap:4px}
-.filters button{min-height:44px;padding:4px 12px;white-space:nowrap}
-.views{flex:1 0 100%;flex-wrap:nowrap;margin:0;padding:0;border:0}
-.start-view{min-height:44px;margin-left:auto;font-size:13px;line-height:1.25}
+.filters button{flex:none;min-height:calc(44px / max(1,var(--z,1)));padding:4px 12px;white-space:nowrap}
+.views{flex:1 0 100%;gap:0 8px;margin:0;padding:0;border:0}
+/* 大きい文字で入らない幅では、縦に伸ばさず次の行へ送る */
+.start-view{min-height:calc(44px / max(1,var(--z,1)));margin-left:auto;font-size:13px;white-space:nowrap}
 .cf{flex-wrap:nowrap;gap:5px;overflow-x:auto}
 .cf button{flex:none;padding:4px 8px;font-size:13px}
 #gantt .gbar{display:flex;flex-wrap:wrap;align-items:end;gap:6px;margin:0 0 8px}
@@ -232,6 +233,7 @@ background:var(--card);color:var(--fg);font:inherit;cursor:pointer}
 .gtoday,.ghelp summary{border-radius:8px}
 .ghelp summary{line-height:42px}
 .ghelp[open]{flex-basis:100%}
+.gnone:empty{display:none}
 .ghelp .note{margin:8px 0;font-size:14px}
 }
 /* スマホのガント。題名の層は図の表示幅に合わせて左に貼り付ける。 */

@@ -1,6 +1,14 @@
-import { type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { dayToIso } from "../lib/dates";
-import { compactGeometry, type GanttDay, type GanttScope, type Group, inScope, layoutGantt } from "../lib/gantt";
+import {
+  compactGeometry,
+  type GanttDay,
+  type GanttScope,
+  type Group,
+  inScope,
+  layoutGantt,
+  RECENT_DAYS,
+} from "../lib/gantt";
 import { type Index, type State, stateOf } from "../lib/model";
 import type { Slot } from "../lib/schedule";
 
@@ -65,16 +73,23 @@ export function CompactGantt({ groups, idx, slots, base, order, picker, legend }
   const head = useRef<HTMLDivElement>(null);
   /** TODAY_AT の位置に見えている日（今日からの日数）。範囲・幅・データが変わって軸がずれても保つ。 */
   const anchorDay = useRef(0);
+  /** 最後に置いた、または利用者が送った位置。これと違う scroll だけを利用者の操作とみなす。 */
+  const placed = useRef({ width: 0, left: 0 });
   const todayX = layout.empty ? 0 : layout.todayX;
+  const width = layout.empty ? 0 : layout.width;
   const place = useCallback(() => {
     const el = scroll.current;
+    placed.current.width = el?.clientWidth ?? 0;
     if (!el?.clientWidth) return;
     // Safari は文字サイズ（zoom）を変えると cqw が画面幅とずれるので、測った幅を題名の層へ渡す
     el.style.setProperty("--view-w", `${el.clientWidth}px`);
     el.scrollLeft = todayX + anchorDay.current * dayW - el.clientWidth * TODAY_AT;
+    // 図が短いとブラウザが位置を切り詰めるので、実際に置かれた値を読み直す
+    placed.current.left = el.scrollLeft;
     if (head.current) head.current.scrollLeft = el.scrollLeft;
   }, [todayX, dayW]);
   // カードの表示中は幅が 0 で動かせないので、ガントが見えたとき（と端末を回したとき）にも合わせる。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 図の長さだけが変わったときも、切り詰められた位置を戻す
   useLayoutEffect(() => {
     const el = scroll.current;
     if (!el) return;
@@ -82,10 +97,10 @@ export function CompactGantt({ groups, idx, slots, base, order, picker, legend }
     const observer = new ResizeObserver(place);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [place]);
+  }, [place, width]);
 
   if (layout.empty) return <p className="empty">表示するタスクはありません</p>;
-  const { width, height, days } = layout;
+  const { height, days } = layout;
   const geometry = compactGeometry(dayW);
   return (
     <>
@@ -124,10 +139,15 @@ export function CompactGantt({ groups, idx, slots, base, order, picker, legend }
             行を押すとタスクの詳細、取り組みの名前を押すとその中をたたみます。日付のないタスクは、今日（
             {dayToIso(base)}
             ）から依存と見積もりで置いています。矢印は先行から後続へ向かい、赤はまだ終わっていない依存です。
+            見出しの「閉じた」は全期間の件数で、図に出すのは最近 {RECENT_DAYS}{" "}
+            日に終わったものと、未完了のタスクの依存先・親だけです。
           </p>
           {legend}
         </details>
       </div>
+      <p className="note gnone" role="status">
+        {total(scope) === 0 && "この表示に当てはまるタスクはありません。「表示」で範囲を変えられます。"}
+      </p>
       <div className="gview gcompact">
         <div className="ghead-stick" ref={head}>
           <svg className="gantt" width={width} height={HEAD} aria-hidden="true">
@@ -153,61 +173,68 @@ export function CompactGantt({ groups, idx, slots, base, order, picker, legend }
           ref={scroll}
           onScroll={(e) => {
             const { clientWidth, scrollLeft } = e.currentTarget;
-            if (!clientWidth) return;
-            anchorDay.current = (scrollLeft + clientWidth * TODAY_AT - todayX) / dayW;
             if (head.current) head.current.scrollLeft = scrollLeft;
+            // 図の長さや画面の幅が変わって切り詰められた位置は、見ている日として覚えない
+            if (!clientWidth || clientWidth !== placed.current.width || scrollLeft === placed.current.left) return;
+            placed.current.left = scrollLeft;
+            anchorDay.current = (scrollLeft + clientWidth * TODAY_AT - todayX) / dayW;
           }}
         >
           <div style={{ width, height }}>
-            {/* 題名は横に送っても左に残す。行全体が押せるので、細い棒を狙わなくてよい。 */}
+            {/* 題名は横に送っても左に残す。行全体が押せるので、細い棒を狙わなくてよい。
+                読み上げと Tab の順が画面と揃うよう、見出しのすぐ後にその行を並べる。 */}
             <div className="gnames">
               {layout.groups.map((g, i) => {
                 const slug = slugOf(groups[i]);
                 const c = counts.get(slug);
+                const end = layout.groups[i + 1]?.y ?? height;
                 return (
-                  <button
-                    type="button"
-                    key={slug}
-                    className="gname-group"
-                    style={{ top: g.y, height: geometry.groupH }}
-                    aria-expanded={!folded.has(slug)}
-                    onClick={() =>
-                      setFolded((f) => {
-                        const n = new Set(f);
-                        if (!n.delete(slug)) n.add(slug);
-                        return n;
-                      })
-                    }
-                  >
-                    <b>
-                      <i aria-hidden="true">{folded.has(slug) ? "▶" : "▼"}</i> {g.title}
-                    </b>
-                    {c && (
-                      <span>
-                        <em className="s-running">動いている {c.running}</em>
-                        <em className="s-stuck">止まっている {c.stuck}</em>
-                        <em className="s-ready">次 {c.ready}</em>
-                        <em>閉じた {c.closed}</em>
-                      </span>
-                    )}
-                  </button>
+                  <Fragment key={slug}>
+                    <button
+                      type="button"
+                      className="gname-group"
+                      style={{ top: g.y, height: geometry.groupH }}
+                      aria-expanded={!folded.has(slug)}
+                      onClick={() =>
+                        setFolded((f) => {
+                          const n = new Set(f);
+                          if (!n.delete(slug)) n.add(slug);
+                          return n;
+                        })
+                      }
+                    >
+                      <b>
+                        <i aria-hidden="true">{folded.has(slug) ? "▶" : "▼"}</i> {g.title}
+                      </b>
+                      {c && (
+                        <span>
+                          <em className="s-running">動いている {c.running}</em>
+                          <em className="s-stuck">止まっている {c.stuck}</em>
+                          <em className="s-ready">次 {c.ready}</em>
+                          <em>閉じた {c.closed}</em>
+                        </span>
+                      )}
+                    </button>
+                    {layout.rows
+                      .filter((r) => r.y > g.y && r.y < end)
+                      .map((r) => (
+                        <a
+                          key={r.id}
+                          data-id={r.id}
+                          href={`#task=${r.id}`}
+                          className={`gname s-${r.state}`}
+                          style={{ top: r.y, height: geometry.rowH, paddingLeft: r.indent }}
+                        >
+                          <span>
+                            {r.mark}
+                            <small>{r.id}</small> {idx.get(r.id)?.title}
+                          </span>
+                          <span className="sr-only">{r.tip.split("\n").slice(1).join("、")}</span>
+                        </a>
+                      ))}
+                  </Fragment>
                 );
               })}
-              {layout.rows.map((r) => (
-                <a
-                  key={r.id}
-                  data-id={r.id}
-                  href={`#task=${r.id}`}
-                  className={`gname s-${r.state}`}
-                  style={{ top: r.y, height: geometry.rowH, paddingLeft: r.indent }}
-                >
-                  <span>
-                    {r.mark}
-                    <small>{r.id}</small> {idx.get(r.id)?.title}
-                  </span>
-                  <span className="sr-only">{r.tip.split("\n").slice(1).join("、")}</span>
-                </a>
-              ))}
             </div>
             <svg className="gantt" width={width} height={height} aria-hidden="true">
               <defs>

@@ -32,7 +32,8 @@ export type Geometry = {
   bend: number;
   /** 棒の右に出す補足の幅 */
   noteW: number;
-  /** 予定がなくても今日の後ろに用意する日数 */
+  /** 予定がなくても今日の前と後ろに用意する日数 */
+  behind: number;
   ahead: number;
 };
 export const WIDE: Geometry = {
@@ -45,6 +46,7 @@ export const WIDE: Geometry = {
   barY: ROW_H / 2,
   bend: ROW_H / 2,
   noteW: 320,
+  behind: 2,
   ahead: 14,
 };
 /** スマホ: 題名の下に棒を置く。折り返しは棒の上下の隙間を通し、題名に重ねない。 */
@@ -58,8 +60,9 @@ export const compactGeometry = (dayW: number): Geometry => ({
   barY: 37,
   bend: 11,
   noteW: 170,
-  // 横向きでも今日を左寄りに置けるだけの長さ
-  ahead: Math.ceil(700 / dayW),
+  // どの範囲でも、横向きの幅（約 950px）まで今日を左から 2 割に置けるだけの長さ
+  behind: Math.ceil(190 / dayW),
+  ahead: Math.ceil(760 / dayW),
 });
 export const WEEKDAYS = "月火水木金土日";
 
@@ -235,7 +238,7 @@ export function layoutGantt(
   folded: ReadonlySet<string> = new Set(),
   geometry: Geometry = WIDE,
 ): GanttLayout {
-  const { labelW, dayW, rowH, groupH, headH, barH, barY, bend, noteW, ahead } = geometry;
+  const { labelW, dayW, rowH, groupH, headH, barH, barY, bend, noteW, behind, ahead } = geometry;
   type RowSrc = { kind: "group"; title: string } | { kind: "task"; id: string };
   const src: RowSrc[] = [];
   const ancs = new Map<string, string[]>();
@@ -258,7 +261,7 @@ export function layoutGantt(
   const dues = tids.flatMap((t) => (taskOf(t).due ? [isoToDay(taskOf(t).due as string)] : []));
   const lo = base - PAST_LIMIT;
   const hi = base + FUTURE_LIMIT;
-  const first = Math.min(Math.max(Math.min(...tids.map((t) => slotOf(t).start), ...dues), lo), base - 2);
+  const first = Math.min(Math.max(Math.min(...tids.map((t) => slotOf(t).start), ...dues), lo), base - behind);
   const last = Math.max(
     Math.min(Math.max(...tids.map((t) => slotOf(t).end), ...dues.map((d) => d + 2)), hi),
     base + ahead,

@@ -176,7 +176,8 @@ describe("スマホの配置", () => {
   it("題名の欄を取らず、依存の線は題名の行を横切らずに棒の間の隙間で折り返す", () => {
     const g = layoutGantt(groups, idx, slots, BASE, [], undefined, compactGeometry(12));
     if (g.empty) throw new Error("空です");
-    expect(g.todayX).toBe(24);
+    // 今日の前に 16 日（190px 分）の余白があるだけで、題名の欄はない
+    expect(g.todayX).toBe(16 * 12);
     const [a, b] = g.rows;
     const bend = Number(g.deps[0].path.match(/ V([\d.]+)/)?.[1]);
     expect(bend).toBeGreaterThan(a.cy + 7);

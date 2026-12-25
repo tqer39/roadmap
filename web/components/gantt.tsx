@@ -256,7 +256,6 @@ export function GanttSection({
       <section id="gantt">
         <h2 className="sr-only">ガントチャート</h2>
         <CompactGantt
-          key={view.key}
           groups={view.groups}
           idx={idx}
           slots={slots}

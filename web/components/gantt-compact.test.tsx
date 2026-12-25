@@ -154,4 +154,105 @@ describe("スマホのガント", () => {
     expect(scroller().scrollLeft).toBeCloseTo(todayX() - VIEW_W * 0.2);
     expect(host.querySelectorAll(".gscale button")[0].getAttribute("aria-pressed")).toBe("true");
   });
+
+  /** 実ブラウザと同じく、はみ出す位置を切り詰め、切り詰めたら scroll を知らせる（DOM エミュレーターは行わない）。 */
+  function clampLikeBrowser() {
+    const el = scroller();
+    let value = el.scrollLeft;
+    let notified = value;
+    const max = () => Number.parseFloat((el.firstElementChild as HTMLElement).style.width) - clientWidth;
+    const clamp = (v: number) => Math.min(Math.max(v, 0), max());
+    Object.defineProperty(el, "scrollLeft", {
+      configurable: true,
+      get: () => {
+        value = clamp(value);
+        return value;
+      },
+      set: (v: number) => {
+        value = clamp(v);
+      },
+    });
+    return () =>
+      act(async () => {
+        if (el.scrollLeft === notified) return;
+        notified = el.scrollLeft;
+        el.dispatchEvent(new Event("scroll"));
+      });
+  }
+  const early = task(5, "in_progress", { start: "2026-11-25", due: "2026-12-20" });
+  const todayAt = () => todayX() - scroller().scrollLeft;
+
+  it("取り組みを選び直しても、表示・幅・折りたたみとフォーカスを保つ", async () => {
+    await render();
+    const [picker, scope] = host.querySelectorAll("select");
+    const choose = (el: HTMLSelectElement, value: string) =>
+      act(async () => {
+        el.value = value;
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    await choose(scope, "open");
+    await click(host.querySelectorAll(".gscale button")[2]);
+    await click(host.querySelectorAll(".gname-group")[1]);
+    picker.focus();
+    await choose(picker, "demo");
+    expect(document.activeElement).toBe(picker);
+    expect(host.querySelectorAll("select")[1].value).toBe("open");
+    expect(host.querySelectorAll(".gscale button")[2].getAttribute("aria-pressed")).toBe("true");
+    expect(ids().sort()).toEqual(["T-1", "T-2"]);
+    await choose(picker, "all");
+    expect([...host.querySelectorAll(".gname-group")].map((e) => e.getAttribute("aria-expanded"))).toEqual([
+      "true",
+      "false",
+    ]);
+  });
+
+  it("過去の予定も行もない範囲でも、今日を左から 2 割に置ける", async () => {
+    await render([task(4, "todo", { initiative: "quiet" })]);
+    clampLikeBrowser();
+    await click(host.querySelector(".gtoday"));
+    expect(ids()).toEqual([]);
+    expect(todayAt()).toBeCloseTo(VIEW_W * 0.2);
+  });
+
+  it("全部たたんで図が短くなっても、開き直すと見ていた日に戻る", async () => {
+    await render([...tasks, early]);
+    const flush = clampLikeBrowser();
+    scroller().scrollLeft = 20; // 今日より前へ少し送る
+    await flush();
+    const seen = todayAt();
+    for (const _ of ["たたむ", "ひらく"]) {
+      for (const g of host.querySelectorAll(".gname-group")) await click(g);
+      await flush();
+    }
+    expect(todayAt()).toBeCloseTo(seen);
+  });
+
+  it("右端で回転して位置が切り詰められても、戻すと見ていた日に戻る", async () => {
+    await render([...tasks, early]);
+    const flush = clampLikeBrowser();
+    scroller().scrollLeft = 1e5;
+    await flush();
+    const seen = todayAt();
+    for (const w of [VIEW_W * 2, VIEW_W]) {
+      clientWidth = w;
+      // ブラウザは切り詰めの scroll を、大きさの変化の通知より先に送ることがある
+      await flush();
+      await act(async () => resize());
+      await flush();
+    }
+    expect(todayAt()).toBeCloseTo(seen);
+  });
+
+  it("見出しのすぐ後にその取り組みの行を続け、読み上げの順を画面と揃える", async () => {
+    await render([...tasks, task(6, "in_progress", { initiative: "quiet" })]);
+    const order = [...host.querySelectorAll<HTMLElement>(".gname-group, .gname")].map((e) => e.dataset.id ?? "見出し");
+    expect(order).toEqual(["見出し", "T-1", "見出し", "T-6"]);
+  });
+
+  it("当てはまるタスクがないときは、その旨を出す", async () => {
+    await render([task(4, "todo", { initiative: "quiet" })]);
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("当てはまるタスクはありません");
+    await render();
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("");
+  });
 });
