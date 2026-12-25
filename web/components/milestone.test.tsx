@@ -98,6 +98,8 @@ describe("マイルストーン", () => {
     const row = host.querySelector('[data-id="M-3"]');
     expect(row?.textContent).toContain("公開");
     expect(row?.textContent).toContain("架空の other");
+    // スマホでは、印が画面の外にあっても行の先頭で日付が分かる
+    if (small) expect(row?.querySelector("b")?.textContent).toBe("12/20");
     expect(host.querySelectorAll("path.ms")).toHaveLength(1);
     await click(row);
     await type("#milestone-date", "2026-12-25");
@@ -129,6 +131,37 @@ describe("マイルストーン", () => {
     expect(sent).toEqual([]);
     await click(button("消す"));
     expect(sent[0]).toMatchObject({ url: "/api/ops/remove_milestone", body: { args: { id: "M-3", version: 4 } } });
+  });
+
+  it("ほかで変わったら止め、今の内容を確かめてから新しい版で続けられる", async () => {
+    await render([milestone]);
+    await click(host.querySelector('[data-id="M-3"]'));
+    await type("#milestone-name", "自分の名前");
+    response = () => Response.json({ error: "version_conflict", message: "先に変えました" }, { status: 409 });
+    await submit();
+    expect(onSaved).toHaveBeenCalledOnce(); // 今の内容を取り直す
+    await render([{ ...milestone, name: "ほかの人の名前", version: 5 }]);
+    expect(document.querySelector("dialog .create-pending")?.textContent).toContain("ほかの人の名前");
+    await submit();
+    expect(sent).toHaveLength(1); // 確かめるまでは送らない
+    response = () => Response.json({});
+    await click(button("入力を続ける"));
+    await submit();
+    expect(sent[1].body.args).toMatchObject({ version: 5, name: "自分の名前" });
+    expect(document.querySelector("dialog")).toBeNull();
+  });
+
+  it("入力を捨てて今の内容にできる。消されていたら送れない", async () => {
+    await render([milestone]);
+    await click(host.querySelector('[data-id="M-3"]'));
+    await type("#milestone-name", "自分の名前");
+    await render([{ ...milestone, name: "ほかの人の名前", version: 5 }]);
+    await click(button("入力を捨てる"));
+    expect((document.querySelector("#milestone-name") as HTMLInputElement).value).toBe("ほかの人の名前");
+    await render([]);
+    expect(document.querySelector("dialog")?.textContent).toContain("ほかで消されました");
+    await submit();
+    expect(sent).toEqual([]);
   });
 
   it("結果が分からないときは、同じ操作 ID で再送する。断られたら理由を出す", async () => {

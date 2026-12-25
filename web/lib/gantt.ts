@@ -64,6 +64,8 @@ export const compactGeometry = (dayW: number): Geometry => ({
   behind: Math.ceil(190 / dayW),
   ahead: Math.ceil(760 / dayW),
 });
+/** 印の中心から、右に添える日付（M/D）の終わりまでの幅 */
+const MARK_W = 56;
 export const WEEKDAYS = "月火水木金土日";
 
 const bySlot = (slots: Map<string, Slot>) => (a: string, b: string) => {
@@ -276,13 +278,19 @@ export function layoutGantt(
   // 期限も軸の範囲に含める。ただし今日から PAST_LIMIT 日前〜FUTURE_LIMIT 日後で切り、
   // その外の期限は端に日付付きで示す。
   const dues = tids.flatMap((t) => (taskOf(t).due ? [isoToDay(taskOf(t).due as string)] : []));
-  dues.push(...(milestones ?? []).map((m) => isoToDay(m.date)));
+  const markDays = (milestones ?? []).map((m) => isoToDay(m.date));
+  const markRoom = Math.ceil(MARK_W / dayW);
   const lo = base - PAST_LIMIT;
   const hi = base + FUTURE_LIMIT;
-  const first = Math.min(Math.max(Math.min(...tids.map((t) => slotOf(t).start), ...dues), lo), base - behind);
+  const first = Math.min(
+    Math.max(Math.min(...tids.map((t) => slotOf(t).start), ...dues, ...markDays), lo),
+    base - behind,
+  );
   const last = Math.max(
     Math.min(Math.max(...tids.map((t) => slotOf(t).end), ...dues.map((d) => d + 2)), hi),
     base + ahead,
+    // 印は日付の文字が切れないだけの余白を右に取る。遠すぎるものは端に出す
+    ...markDays.map((d) => (d <= hi ? d + markRoom : hi)),
   );
   const nDays = last - first + 1;
   const width = labelW + nDays * dayW;
@@ -339,7 +347,7 @@ export function layoutGantt(
       const cy = y + barY;
       const cx = x(d) + dayW / 2;
       const left = d < first;
-      const inside = !left && d <= last;
+      const inside = !left && d + markRoom <= last;
       marks.rows.push({
         milestone: m,
         y,

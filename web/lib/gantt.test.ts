@@ -125,6 +125,20 @@ describe("マイルストーン", () => {
     expect(l.rows[0].y).toBeGreaterThan(l.groups[0].y);
   });
 
+  it.each([24, 12, 4])("1 日 %i px でも、右端の印の日付が図の中に収まる", (dayW) => {
+    const i = idxOf([]);
+    for (const n of [5, 62, 90, 118, 119, 120, 121, 125]) {
+      const list = [ms(1, "demo", iso(n))];
+      const l = layoutGantt([], i, new Map(), BASE, [], undefined, compactGeometry(dayW), list);
+      if (l.empty || !l.marks) throw new Error("帯がありません");
+      const { text, path } = l.marks.rows[0];
+      // 12px の太字の「12/28」は約 36px
+      if (path) expect(text.x + 40).toBeLessThanOrEqual(l.width);
+      else expect(text).toMatchObject({ anchor: "end", x: l.edgeRight });
+      if (n <= 120) expect(path).not.toBeNull();
+    }
+  });
+
   it("タスクが無くても、印だけで図を描ける", () => {
     const i = idxOf([]);
     const l = layoutGantt([], i, new Map(), BASE, [], undefined, undefined, [ms(1, "demo", iso(2))]);

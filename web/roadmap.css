@@ -276,6 +276,7 @@ background:var(--card)}
 background:var(--card);line-height:22px;text-overflow:ellipsis;white-space:nowrap}
 /* button は中身を縦の中央に置くので、印に重ならないよう上へ寄せる */
 .gmark{display:flex;align-items:flex-start;padding:0 8px;border:0;background:none;color:var(--fg);font:inherit;text-align:left;cursor:pointer}
+.gmark b{color:var(--ms);font-size:13px}
 .gname small{color:var(--muted);font-size:12px}
 .gname.s-stuck{color:var(--stuck)}
 .gname.s-closed{color:var(--muted)}

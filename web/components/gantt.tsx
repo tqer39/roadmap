@@ -299,6 +299,7 @@ export function GanttSection({
   const dialog = editing && (
     <MilestoneDialog
       milestone={editing === "new" ? null : editing}
+      current={editing === "new" ? null : (milestones.find((m) => m.id === editing.id) ?? null)}
       initiatives={active}
       initiative={view.key === "all" ? active[0].id : view.key}
       actor={actor}

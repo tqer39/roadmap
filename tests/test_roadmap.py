@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import select
 import shutil
 import subprocess
@@ -753,6 +754,16 @@ def test_api_handles_new_initiative_during_read(tmp_path, monkeypatch, capsys, f
     use_api(root, fake_api)
     fake_api["new_initiative"] = True
     assert run(monkeypatch, root, capsys, "list")[0]["initiative"] == "demo"
+
+
+def test_initiative_named_like_a_milestone_is_read_as_initiative(
+    tmp_path, monkeypatch, capsys, fake_api
+):
+    root = make_repo(tmp_path, [])
+    use_api(root, fake_api)
+    fake_api["new_initiative"] = True
+    fake_api["initiative"]["id"] = fake_api["task"]["initiative"] = "milestone-tool"
+    assert run(monkeypatch, root, capsys, "list")[0]["initiative"] == "milestone-tool"
 
 
 def test_api_manual_retry_replays_uncertain_write(tmp_path, monkeypatch, capsys, fake_api):
@@ -1809,6 +1820,14 @@ def test_migrate_sql_reads_the_snapshot_not_the_worktree(tmp_path_factory, monke
     with pytest.raises(SystemExit, match="中身が変わっています"):
         run(monkeypatch, root, capsys, "migrate", "compare", str(work / "snap"), str(work / "snap"))
     assert not (work / "b.sql").exists()
+
+
+def test_migrate_counts_covers_every_data_table():
+    from roadmap import admin
+
+    folder = Path(__file__).parents[1] / "migrations/data"
+    sql = "".join(p.read_text() for p in folder.glob("*.sql"))
+    assert set(admin.COUNTED) == set(re.findall(r"^CREATE TABLE (\w+)", sql, re.MULTILINE))
 
 
 def test_migrate_counts_reports_rows_without_contents(tmp_path, monkeypatch, capsys):

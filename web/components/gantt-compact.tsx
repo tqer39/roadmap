@@ -231,7 +231,7 @@ export function CompactGantt({
                     </b>
                     <span>{milestones.length} 件</span>
                   </button>
-                  {layout.marks.rows.map(({ milestone: m, y, path }) => (
+                  {layout.marks.rows.map(({ milestone: m, y, path, text }) => (
                     <button
                       type="button"
                       key={m.id}
@@ -241,13 +241,9 @@ export function CompactGantt({
                       onClick={() => onMilestone(m)}
                     >
                       <span>
-                        {m.name}{" "}
-                        <small>
-                          {!path && `${m.date} `}
-                          {titleOf(m.initiative)}
-                        </small>
+                        {/* 印が横に送らないと見えない所にあっても、日付は分かるようにする */}
+                        <b>{path ? text.body : m.date}</b> {m.name} <small>{titleOf(m.initiative)}</small>
                       </span>
-                      <span className="sr-only">{m.date}</span>
                     </button>
                   ))}
                 </>

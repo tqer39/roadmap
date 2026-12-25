@@ -119,7 +119,8 @@ class Client:
                         "/api/next",
                         "/api/milestones",
                     )
-                    milestone = "milestone" in path
+                    # 取り組みの id にも「milestone」は入りうるので、道の全体か操作名で見分ける。
+                    milestone = path == "/api/milestones" or path.endswith("_milestone")
                     keys = ("initiative", "name", "date") if milestone else ("title", "status")
                     if not isinstance(data, list if many else dict):
                         raise ValueError("応答の形が違います")

@@ -7,8 +7,10 @@ import { Card, CardContent, CardHeader } from "./ui/card";
 import "./create-item.css";
 
 type Props = {
-  /** null なら追加 */
+  /** 開いたときの内容。null なら追加 */
   milestone: Milestone | null;
+  /** 画面が持つ今の内容。消されていれば null */
+  current: Milestone | null;
   initiatives: Initiative[];
   /** 追加のときに最初に選んでおく取り組み */
   initiative: string;
@@ -23,7 +25,17 @@ const VERBS: Partial<Record<TaskWrite["op"], string>> = {
   remove_milestone: "削除",
 };
 
-export function MilestoneDialog({ milestone, initiatives, initiative, actor, onSaved, onClose }: Props) {
+export function MilestoneDialog({
+  milestone: opened,
+  current,
+  initiatives,
+  initiative,
+  actor,
+  onSaved,
+  onClose,
+}: Props) {
+  // 入力の元にした版。ほかで変わっても、利用者が今の内容を確かめるまでは進めない（黙って上書きしない）
+  const [milestone, setMilestone] = useState(opened);
   const key = `milestone:${milestone?.id ?? "new"}`;
   const [pending, setPending] = useState<TaskWrite | null>(() => pendingWrite(key));
   const initial = (field: "initiative" | "name" | "date", fallback: string) =>
@@ -36,6 +48,19 @@ export function MilestoneDialog({ milestone, initiatives, initiative, actor, onS
   const [message, setMessage] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const sending = useRef(false);
+  const removed = milestone !== null && current === null;
+  const conflict = milestone !== null && current !== null && current.version > milestone.version;
+  const stale = (removed || conflict) && !pending && !busy;
+  const titleOf = (id: string) => initiatives.find((i) => i.id === id)?.title ?? id;
+  const rebase = (latest: Milestone, discard: boolean) => {
+    setMilestone(latest);
+    setConfirming(false);
+    setMessage("");
+    if (!discard) return;
+    setSlug(latest.initiative);
+    setName(latest.name);
+    setDate(latest.date);
+  };
 
   useEffect(() => {
     const element = dialog.current;
@@ -108,12 +133,32 @@ export function MilestoneDialog({ milestone, initiatives, initiative, actor, onS
           </div>
         </CardHeader>
         <CardContent>
+          {stale && (
+            <div className="create-pending" role="alert">
+              {conflict && current ? (
+                <>
+                  <p>開いている間に、ほかで変わりました。入力は残しています。今の内容:</p>
+                  <p>
+                    {current.name}（{current.date}、{titleOf(current.initiative)}）
+                  </p>
+                  <Button className="create-button" onClick={() => rebase(current, false)}>
+                    入力を続ける
+                  </Button>{" "}
+                  <Button className="create-button" onClick={() => rebase(current, true)}>
+                    入力を捨てる
+                  </Button>
+                </>
+              ) : (
+                <p>開いている間に、ほかで消されました。閉じてください。</p>
+              )}
+            </div>
+          )}
           <form
             className="create-form"
             aria-busy={busy}
             onSubmit={(event) => {
               event.preventDefault();
-              if (pending) return;
+              if (pending || stale) return;
               if (!name.trim()) {
                 setMessage("名前を空白以外の文字で入力してください。");
                 return;
@@ -124,7 +169,7 @@ export function MilestoneDialog({ milestone, initiatives, initiative, actor, onS
                 : send("add_milestone", args));
             }}
           >
-            <fieldset disabled={busy || pending !== null}>
+            <fieldset disabled={busy || pending !== null || stale}>
               <label htmlFor="milestone-name">名前</label>
               <input id="milestone-name" required value={name} onChange={(e) => setName(e.target.value)} />
               <label htmlFor="milestone-date">日付</label>
