@@ -17,6 +17,50 @@ export const MAX_INDENT = 6; // これより深い段は同じ字下げにして
 export const RECENT_DAYS = 14; // 最近終わったタスクは文脈として出す
 export const PAST_LIMIT = 21; // これより前は左端で切る
 export const FUTURE_LIMIT = 120; // これより先は右端で切る（遠い期限で図が横に伸びすぎないように）
+/** 行と軸の寸法。PC とスマホで同じ計算を使い、置き場所だけを変える。 */
+export type Geometry = {
+  /** 図の左に置く題名の欄の幅。0 なら題名は図の外（棒の上の行）に置く */
+  labelW: number;
+  dayW: number;
+  rowH: number;
+  groupH: number;
+  headH: number;
+  barH: number;
+  /** 行の上端から棒の中心まで */
+  barY: number;
+  /** 棒の中心から、依存の線を折り返す高さまで */
+  bend: number;
+  /** 棒の右に出す補足の幅 */
+  noteW: number;
+  /** 予定がなくても今日の後ろに用意する日数 */
+  ahead: number;
+};
+export const WIDE: Geometry = {
+  labelW: LABEL_W,
+  dayW: DAY_W,
+  rowH: ROW_H,
+  groupH: GROUP_H,
+  headH: HEAD_H,
+  barH: BAR_H,
+  barY: ROW_H / 2,
+  bend: ROW_H / 2,
+  noteW: 320,
+  ahead: 14,
+};
+/** スマホ: 題名の下に棒を置く。折り返しは棒の上下の隙間を通し、題名に重ねない。 */
+export const compactGeometry = (dayW: number): Geometry => ({
+  labelW: 0,
+  dayW,
+  rowH: 52,
+  groupH: 52,
+  headH: 0,
+  barH: 14,
+  barY: 37,
+  bend: 11,
+  noteW: 170,
+  // 横向きでも今日を左寄りに置けるだけの長さ
+  ahead: Math.ceil(700 / dayW),
+});
 export const WEEKDAYS = "月火水木金土日";
 
 const bySlot = (slots: Map<string, Slot>) => (a: string, b: string) => {
@@ -81,6 +125,11 @@ export function tree(tids: string[], idx: Index, slots: Map<string, Slot>): [str
 }
 
 export type Group = [title: string, tids: string[]];
+/** スマホのガントで出す範囲。完了が多くても、動いているものから見られるようにする。 */
+export type GanttScope = "running" | "stuck" | "ready" | "open" | "all";
+export const inScope = (scope: GanttScope, state: State): boolean =>
+  scope === "all" || (scope === "open" ? state !== "closed" : state === scope);
+
 export type GanttView = { key: string; label: string; groups: Group[]; count: number };
 
 /** 取り組み選択の中身。「すべて」と、取り組みごと（他の取り組みにある依存先も行に足す）。 */
@@ -184,7 +233,9 @@ export function layoutGantt(
   base: number,
   phaseOrder: string[],
   folded: ReadonlySet<string> = new Set(),
+  geometry: Geometry = WIDE,
 ): GanttLayout {
+  const { labelW, dayW, rowH, groupH, headH, barH, barY, bend, noteW, ahead } = geometry;
   type RowSrc = { kind: "group"; title: string } | { kind: "task"; id: string };
   const src: RowSrc[] = [];
   const ancs = new Map<string, string[]>();
@@ -197,7 +248,8 @@ export function layoutGantt(
   }
   const hasKids = new Set([...ancs.values()].filter((a) => a.length).map((a) => a[0]));
   const tids = src.flatMap((r) => (r.kind === "task" ? [r.id] : []));
-  if (!tids.length) return { empty: true };
+  // 題名を図の外に置くときは、行がなくても取り組みの見出しを並べる
+  if (labelW ? !tids.length : !src.length) return { empty: true };
   const slotOf = (id: string) => slots.get(id) as Slot;
   const taskOf = (id: string) => idx.get(id) as Task;
 
@@ -209,12 +261,12 @@ export function layoutGantt(
   const first = Math.min(Math.max(Math.min(...tids.map((t) => slotOf(t).start), ...dues), lo), base - 2);
   const last = Math.max(
     Math.min(Math.max(...tids.map((t) => slotOf(t).end), ...dues.map((d) => d + 2)), hi),
-    base + 14,
+    base + ahead,
   );
   const nDays = last - first + 1;
-  const width = LABEL_W + nDays * DAY_W;
+  const width = labelW + nDays * dayW;
 
-  const x = (d: number) => LABEL_W + (d - first) * DAY_W;
+  const x = (d: number) => labelW + (d - first) * dayW;
   /** 軸の両端で止めた x。軸の外の日付は端に寄せる。 */
   const xc = (d: number) => x(Math.min(Math.max(d, first), last));
   /** 予定が丸ごと軸の外なら、その側を返す。 */
@@ -238,8 +290,8 @@ export function layoutGantt(
       right: e.right.length ? `${e.right.join(" / ")} →` : "",
     };
   };
-  const edgeR = x(last) + DAY_W - 14; // 端の文字の位置（右は右寄せ）
-  const edgeL = LABEL_W + 14;
+  const edgeR = x(last) + dayW - 14; // 端の文字の位置（右は右寄せ）
+  const edgeL = labelW + 14;
   const exText = new Map(tids.map((t) => [t, edgeText(t)]));
   const ex = (id: string) => exText.get(id) as { left: string; right: string };
 
@@ -256,14 +308,14 @@ export function layoutGantt(
   // 行の y。たたまれた行の子孫は詰める。
   const ys = new Map<string, number>();
   const groupYs: { y: number; title: string }[] = [];
-  let y = HEAD_H;
+  let y = headH;
   for (const r of src) {
     if (r.kind === "group") {
       groupYs.push({ y, title: r.title });
-      y += GROUP_H;
+      y += groupH;
     } else if (!(ancs.get(r.id) as string[]).some((a) => folded.has(a))) {
       ys.set(r.id, y);
-      y += ROW_H;
+      y += rowH;
     }
   }
   const height = y + 6;
@@ -294,7 +346,7 @@ export function layoutGantt(
     const b0 = Math.max(s.start, first);
     const b1 = Math.min(s.end, last);
     const bx = x(b0);
-    const bw = (b1 - b0) * DAY_W;
+    const bw = (b1 - b0) * dayW;
     const anc = ancs.get(tid) as string[];
     const cls = `bar s-${st}${s.startAuto ? " auto" : ""}${s.endAuto ? " open-end" : ""}${s.overdue ? " overdue" : ""}`;
     const tip = [
@@ -306,8 +358,8 @@ export function layoutGantt(
     if (t.blocked_reason) tip.push(`止まっている理由: ${t.blocked_reason}`);
     if (s.overdue) tip.push("期限に間に合わない");
     if (anc.length > MAX_INDENT) tip.push(`階層: ${anc.length + 1} 段目（${MAX_INDENT + 1} 段目より深い字下げは省く）`);
-    const ty = y0 + ROW_H / 2 + FONT / 2 - 2;
-    const cy = y0 + ROW_H / 2;
+    const cy = y0 + barY;
+    const ty = cy + FONT / 2 - 2;
     const late = s.overdue;
     let due: GanttRow["due"] = null;
     let dx = 0;
@@ -322,7 +374,7 @@ export function layoutGantt(
     let bar: Bar;
     if (s.summary && !side) {
       // 子の期間をまとめた親のバー: 両端が下へ伸びる括弧の形
-      const yt = y0 + 8;
+      const yt = cy - 7;
       const r = bx + bw - 1;
       bar = {
         kind: "summary",
@@ -330,11 +382,11 @@ export function layoutGantt(
       };
     } else if (side) {
       // 丸ごと軸の外の予定: 端に向きの三角を置く（色は状態）
-      const e = side === "right" ? x(last) + DAY_W - 2 : LABEL_W + 2;
+      const e = side === "right" ? x(last) + dayW - 2 : labelW + 2;
       const sg = side === "right" ? -1 : 1;
       bar = { kind: "edge", path: `M${e},${cy} L${e + 9 * sg},${cy - 7} L${e + 9 * sg},${cy + 7} z` };
     } else {
-      bar = { kind: "rect", x: bx + 1, y: y0 + (ROW_H - BAR_H) / 2, width: Math.max(bw - 2, 4), height: BAR_H };
+      bar = { kind: "rect", x: bx + 1, y: cy - barH / 2, width: Math.max(bw - 2, 4), height: barH };
     }
     const noteX = Math.max(bx + bw, dx + 8) + 6;
     let note: GanttRow["note"] = null;
@@ -342,10 +394,10 @@ export function layoutGantt(
     if (!side) {
       if (s.overdue) note = { kind: "late", x: noteX, text: "期限超過" };
       else if (st === "stuck" && t.blocked_reason)
-        note = { kind: "why", x: noteX, text: clip(t.blocked_reason, 320, 13) };
+        note = { kind: "why", x: noteX, text: clip(t.blocked_reason, noteW, 13) };
     }
     const indent = 8 + INDENT * Math.min(anc.length, MAX_INDENT);
-    const room = LABEL_W - PHASE_W - 90 - (indent - 8) - 14;
+    const room = labelW - PHASE_W - 90 - (indent - 8) - 14;
     rows.push({
       id: tid,
       y: y0,
@@ -391,12 +443,12 @@ export function layoutGantt(
       const rt = rowOf.get(to) as GanttRow;
       const x1 = rf.srcX;
       const x2 = rt.dstX;
-      const mid = rf.srRight ? Math.max(LABEL_W + 1, Math.min(x1, x2) - 8) : x1 + 6;
+      const mid = rf.srRight ? Math.max(labelW + 1, Math.min(x1, x2) - 8) : x1 + 6;
       // 隣り合う日程や重なる日程でも後続へ向ける。左端では上下から入り、ラベル欄を避ける。
-      const bendY = rf.cy + (rt.cy > rf.cy ? ROW_H / 2 : -ROW_H / 2);
+      const bendY = rf.cy + (rt.cy > rf.cy ? bend : -bend);
       const path =
-        x2 <= LABEL_W + 8
-          ? `M${x1},${rf.cy} H${mid} V${bendY} H${LABEL_W + 6} V${rt.cy + (rt.cy > rf.cy ? -1 : 1) * (BAR_H / 2 + 1)}`
+        x2 <= labelW + 8
+          ? `M${x1},${rf.cy} H${mid} V${bendY} H${labelW + 6} V${rt.cy + (rt.cy > rf.cy ? -1 : 1) * (barH / 2 + 1)}`
           : mid < x2 - 1
             ? `M${x1},${rf.cy} H${mid} V${rt.cy} H${x2 - 1}`
             : `M${x1},${rf.cy} H${mid} V${bendY} H${x2 - 8} V${rt.cy} H${x2 - 1}`;

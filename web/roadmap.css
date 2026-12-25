@@ -201,3 +201,60 @@ border:1px solid var(--line);border-radius:4px;background:var(--card);color:var(
 .hierarchy button{padding:5px 10px;border:1px solid var(--line);border-radius:4px;font:inherit;cursor:pointer}
 .hierarchy button:disabled,.hierarchy fieldset:disabled{opacity:.6;cursor:default}
 .hierarchy [role=status]{font-size:14px;overflow-wrap:anywhere}
+
+/* スマホ。条件は web/hooks/use-compact.ts と揃える（横向きは高さと指の操作で見分ける）。 */
+@media (max-width:600px),(max-height:500px) and (pointer:coarse){
+header.top{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 16px}
+header.top h1{font-size:18px;margin-right:auto}
+header.top .create-button,header.top .token-button{min-height:44px;padding:4px 7px;font-size:14px}
+header.top>:not(h1,button){flex-basis:100%;margin:0}
+.gen{font-size:12px}
+.stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+.stat{padding:4px 2px 4px 3px;font-size:clamp(11px,3.1vw,12px);line-height:1.25}
+.stat b{font-size:18px}
+/* 上に貼り付く帯は、表示の切り替えと絞り込みを 1 行ずつに収める */
+.filters{padding:4px 16px;gap:4px}
+.filters button{min-height:44px;padding:4px 12px;white-space:nowrap}
+.views{flex:1 0 100%;flex-wrap:nowrap;margin:0;padding:0;border:0}
+.start-view{min-height:44px;margin-left:auto;font-size:13px;line-height:1.25}
+.cf{flex-wrap:nowrap;gap:5px;overflow-x:auto}
+.cf button{flex:none;padding:4px 8px;font-size:13px}
+#gantt .gbar{display:flex;flex-wrap:wrap;align-items:end;gap:6px;margin:0 0 8px}
+#gantt .gbar label{flex:1 1 130px;min-width:0;font-size:12px;color:var(--muted)}
+#gantt .gbar select{display:block;width:100%;height:44px;font-size:16px;text-overflow:ellipsis}
+.gscale{display:flex;margin:0;padding:0;border:0}
+.gscale button,.gtoday,.ghelp summary{min-width:44px;height:44px;padding:0 12px;border:1px solid var(--line);
+background:var(--card);color:var(--fg);font:inherit;cursor:pointer}
+.gscale button+button{border-left:0}
+.gscale button:first-child{border-radius:8px 0 0 8px}
+.gscale button:last-child{border-radius:0 8px 8px 0}
+.gscale button[aria-pressed=true]{background:var(--fg);color:var(--bg)}
+.gtoday,.ghelp summary{border-radius:8px}
+.ghelp summary{line-height:42px}
+.ghelp[open]{flex-basis:100%}
+.ghelp .note{margin:8px 0;font-size:14px}
+}
+/* スマホのガント。題名の層は図の表示幅に合わせて左に貼り付ける。 */
+.gcompact{margin:0 -8px;padding:0}
+.gcompact .scroll{overscroll-behavior-x:contain}
+.gnames{position:sticky;left:0;width:var(--view-w,100%);height:0;z-index:0}
+.gname,.gname-group{position:absolute;left:0;width:100%}
+#gantt .gname{padding-right:8px;font-size:14px;text-decoration:none}
+/* 線の上でも題名が読めるよう、文字の後ろだけを地の色で塗る */
+.gname>span:first-child{display:block;width:fit-content;max-width:100%;margin-top:3px;padding:0 3px;overflow:hidden;
+background:var(--card);line-height:22px;text-overflow:ellipsis;white-space:nowrap}
+.gname small{color:var(--muted);font-size:12px}
+.gname.s-stuck{color:var(--stuck)}
+.gname.s-closed{color:var(--muted)}
+.gname-group{padding:4px 8px;border:0;border-top:1px solid var(--line);background:var(--bg);color:var(--fg);
+font:inherit;text-align:left;cursor:pointer}
+.gname-group b,.gname-group span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gname-group b{font-size:15px;line-height:22px}
+.gname-group i{color:var(--muted);font-size:11px;font-style:normal}
+.gname-group span{color:var(--muted);font-size:12px;line-height:18px}
+.gname-group em{margin-right:10px;font-style:normal}
+.gname-group .s-running{color:var(--run)}
+.gname-group .s-stuck{color:var(--stuck)}
+.gname-group .s-ready{color:var(--ready)}
+.gname:focus-visible,.gname-group:focus-visible{outline:2px solid var(--fg);outline-offset:-2px}
+.gantt .rule{stroke:var(--line);stroke-opacity:.6}

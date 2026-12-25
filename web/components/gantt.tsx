@@ -1,9 +1,11 @@
 import { useMemo, useRef, useState } from "react";
 import type { Initiative } from "../../shared/types";
+import { useCompact } from "../hooks/use-compact";
 import { dayToIso } from "../lib/dates";
 import { GROUP_H, type Group, ganttViews, HEAD_H, LABEL_W, layoutGantt, PHASE_W } from "../lib/gantt";
 import type { Index } from "../lib/model";
 import type { Slot } from "../lib/schedule";
+import { CompactGantt } from "./gantt-compact";
 
 type Props = { groups: Group[]; idx: Index; slots: Map<string, Slot>; base: number; order: string[] };
 
@@ -218,6 +220,53 @@ export function GanttSection({
   const views = useMemo(() => ganttViews(active, idx, slots, base, titleOf), [active, idx, slots, base, titleOf]);
   const [sel, setSel] = useState("all");
   const view = views.find((v) => v.key === sel) ?? views[0];
+  const compact = useCompact();
+  const picker = (
+    <label>
+      取り組み{" "}
+      <select id="gantt-filter" value={view.key} onChange={(e) => setSel(e.target.value)}>
+        {views.map((v) => (
+          <option key={v.key} value={v.key}>
+            {/* 件数は PC の図に出る数。スマホは出す範囲を別に選ぶので付けない */}
+            {compact ? v.label : `${v.label}（${v.count}）`}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  const legend = (
+    <div className="legend">
+      {LEGEND.map(([cls, label]) => (
+        <span key={cls} className={`lg ${cls}`}>
+          <i />
+          {label}
+        </span>
+      ))}
+      {!compact &&
+        order.map((p, i) => (
+          <span key={p} className="lg ph">
+            <i className={`ph-${i}`} />
+            {p}
+          </span>
+        ))}
+    </div>
+  );
+  if (compact)
+    return (
+      <section id="gantt">
+        <h2 className="sr-only">ガントチャート</h2>
+        <CompactGantt
+          key={view.key}
+          groups={view.groups}
+          idx={idx}
+          slots={slots}
+          base={base}
+          order={order}
+          picker={picker}
+          legend={legend}
+        />
+      </section>
+    );
   return (
     <section id="gantt">
       <h2>ガントチャート</h2>
@@ -226,32 +275,8 @@ export function GanttSection({
         矢印は先行タスクから後続タスクへ向かい、赤はまだ終わっていない依存です。行にカーソルを置くと詳しく出ます。
         題名とバーを押すとタスクの詳細、↗ は外部リンク（GitHub の Issue・PR など）を開きます。▼ で子をたたみます。
       </p>
-      <div className="gbar">
-        <label>
-          取り組み{" "}
-          <select id="gantt-filter" value={view.key} onChange={(e) => setSel(e.target.value)}>
-            {views.map((v) => (
-              <option key={v.key} value={v.key}>
-                {v.label}（{v.count}）
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <div className="legend">
-        {LEGEND.map(([cls, label]) => (
-          <span key={cls} className={`lg ${cls}`}>
-            <i />
-            {label}
-          </span>
-        ))}
-        {order.map((p, i) => (
-          <span key={p} className="lg ph">
-            <i className={`ph-${i}`} />
-            {p}
-          </span>
-        ))}
-      </div>
+      <div className="gbar">{picker}</div>
+      {legend}
       <div className="gview" key={view.key}>
         <GanttSvg groups={view.groups} idx={idx} slots={slots} base={base} order={order} />
       </div>
