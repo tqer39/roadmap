@@ -235,6 +235,31 @@ background:var(--card);color:var(--fg);font:inherit;cursor:pointer}
 .ghelp[open]{flex-basis:100%}
 .gnone:empty{display:none}
 .ghelp .note{margin:8px 0;font-size:14px}
+.sign-in{display:inline-flex;align-items:center;min-height:44px}
+/* カード。取り組みを続けて眺められるよう詰め、押す所は 44px を確保する */
+main h2{margin:12px 0 8px}
+.card{padding:12px}
+.card .create-button{min-height:44px}
+.grp>summary,.more>summary,.kids>summary,#cards-view>details>summary,#deps>details>summary{padding:11px 0;line-height:22px}
+/* 番号は文字の大きさのまま、押せる範囲だけを広げる */
+.task a.tid{padding:14px 8px;margin:-14px -8px}
+.grp>summary{margin:0}
+.grp>summary h4{display:inline;margin:0;cursor:inherit}
+.g-stuck>summary{color:var(--stuck)}
+.g-ready>summary{color:var(--ready)}
+.zoom button{width:44px;height:44px}
+.zoom{padding:4px}
+/* 詳細。後ろの一覧を動かさず、閉じるを常に見せる。16px 未満の入力欄は iOS が勝手に拡大する */
+#detail{padding:0 16px calc(6rem / var(--z,1));overscroll-behavior:contain;border-left:0}
+#detail h3{margin:14px 44px 10px 0}
+#detail .close{position:sticky;top:0;right:auto;float:right;z-index:1;width:44px;height:44px;margin:4px -12px 0 0;border-radius:8px;
+background:var(--card)}
+/* 等倍のスマホ（幅 320px ほど）では題目と値を横に並べ、文字を大きくしたときだけ縦に積む */
+@container (min-width:300.1px){#detail dl{grid-template-columns:7em 1fr}}
+#detail dd a{display:inline-block;padding:12px 0;margin:-12px 14px -12px 0;white-space:normal}
+#detail select,#detail input{height:44px;font-size:16px}
+#detail :is(.phase-editor,.hierarchy) button{min-height:44px}
+.create-button,.token-button,.create-form input,.create-form select,.token-form input,.token-form select{min-height:44px}
 }
 /* スマホのガント。題名の層は図の表示幅に合わせて左に貼り付ける。 */
 .gcompact{margin:0 -8px;padding:0}
