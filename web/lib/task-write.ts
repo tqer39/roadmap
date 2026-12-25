@@ -1,6 +1,14 @@
 /** 応答を失った場合も、同じ要求を再送できるよう操作 ID と引数をまとめて保持する。 */
+const OPS = [
+  "add_initiative",
+  "add_task",
+  "set_parent",
+  "add_milestone",
+  "edit_milestone",
+  "remove_milestone",
+] as const;
 export type TaskWrite = {
-  op: "add_initiative" | "add_task" | "set_parent";
+  op: (typeof OPS)[number];
   op_id: string;
   actor: string;
   /** 作成画面の保持と再送には、改名・再利用されない GitHub の ID を使う。 */
@@ -18,7 +26,8 @@ export function pendingWrite(id: string, journal?: Journal): TaskWrite | null {
     if (!value || typeof value !== "object") return null;
     const request = value as Partial<TaskWrite>;
     if (
-      (request.op !== "add_initiative" && request.op !== "add_task" && request.op !== "set_parent") ||
+      !request.op ||
+      !OPS.includes(request.op) ||
       typeof request.op_id !== "string" ||
       typeof request.actor !== "string" ||
       !request.args ||

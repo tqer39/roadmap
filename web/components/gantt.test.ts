@@ -35,6 +35,9 @@ describe("ガントのリンク", () => {
       base: BASE,
       order: [],
       titleOf: () => initiative.title,
+      milestones: [],
+      actor: "me",
+      onSaved: () => {},
     }),
   );
 

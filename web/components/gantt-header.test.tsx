@@ -36,6 +36,9 @@ beforeEach(async () => {
         slots={schedule(idx, BASE)}
         base={BASE}
         order={[]}
+        milestones={[]}
+        actor="me"
+        onSaved={() => {}}
         titleOf={() => initiative.title}
       />,
     ),

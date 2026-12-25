@@ -113,14 +113,24 @@ class Client:
                         if not isinstance(data, dict):
                             raise ValueError("応答の形が違います")
                         return data
-                    many = path in ("/api/initiatives", "/api/tasks?all=true", "/api/next")
+                    many = path in (
+                        "/api/initiatives",
+                        "/api/tasks?all=true",
+                        "/api/next",
+                        "/api/milestones",
+                    )
+                    # 取り組みの id にも「milestone」は入りうるので、道の全体か操作名で見分ける。
+                    milestone = path == "/api/milestones" or path.endswith("_milestone")
+                    keys = ("initiative", "name", "date") if milestone else ("title", "status")
                     if not isinstance(data, list if many else dict):
                         raise ValueError("応答の形が違います")
                     for item in data if many else [data]:
                         if not isinstance(item, dict) or not all(
-                            isinstance(item.get(key), str) for key in ("id", "title", "status")
+                            isinstance(item.get(key), str) for key in ("id", *keys)
                         ):
                             raise ValueError("応答の欄が足りません")
+                        if milestone and not isinstance(item.get("version"), int):
+                            raise ValueError("マイルストーンの版がありません")
                         if item["id"].startswith("T-") and (
                             not isinstance(item.get("version"), int)
                             or not isinstance(item.get("initiative"), str)
@@ -196,6 +206,18 @@ class Client:
             )
         return rows
 
+    def milestones(self) -> list[dict]:
+        return [
+            {k: m[k] for k in ("id", "initiative", "name", "date", "version")}
+            for m in self.request("/api/milestones")
+        ]
+
+    def milestone_version(self, mid: str) -> int:
+        for m in self.milestones():
+            if m["id"] == mid:
+                return m["version"]
+        raise SystemExit(f"マイルストーン {mid} がありません")
+
     def load(self, root) -> Roadmap:
         rm = Roadmap(root, source="api")
 
@@ -222,8 +244,10 @@ class Client:
         if name == "archive":
             return []  # D1 は閉じたタスクも同じ表に保持する。
         values = vars(args)
-        if values.get("expected_version") is not None and not values.get("id", "").startswith("T-"):
-            raise SystemExit("--expected-version はタスクの更新で使ってください")
+        if values.get("expected_version") is not None and not values.get("id", "").startswith(
+            ("T-", "M-")
+        ):
+            raise SystemExit("--expected-version はタスクとマイルストーンの更新で使ってください")
         fields = {
             "add": (
                 "add_task",
@@ -251,6 +275,9 @@ class Client:
             "phase": ("set_phase", ["phase"]),
             "schedule": ("schedule", ["start", "due", "estimate", "clear"]),
             "link": ("link", ["urls"]),
+            "add-milestone": ("add_milestone", ["initiative", "name", "date"]),
+            "edit-milestone": ("edit_milestone", ["initiative", "name", "date"]),
+            "remove-milestone": ("remove_milestone", []),
         }
         op, keys = fields[name]
         params = {k: values[k] for k in keys if values.get(k) is not None}
@@ -258,7 +285,14 @@ class Client:
             params["links"] = args.link or []
         elif name == "add-initiative":
             params["id"] = args.slug
-        else:
+        elif name in ("edit-milestone", "remove-milestone"):
+            params["id"] = args.id
+            params["version"] = (
+                args.expected_version
+                if args.expected_version is not None
+                else self.milestone_version(args.id)
+            )
+        elif name != "add-milestone":
             params["id"] = args.id
             if args.id.startswith("T-"):
                 if values.get("expected_version") is not None:
@@ -267,6 +301,8 @@ class Client:
                     task = self.request(f"/api/tasks/{quote(args.id, safe='')}")
                     params["version"] = task["version"]
         result = self.write(op, params, values.get("op_id"))
+        if name.endswith("-milestone"):
+            return {k: result[k] for k in ("id", "initiative", "name", "date", "version")}
         if name == "link":
             return {"id": result["id"], "links": result["links"]}
         if name == "add-initiative":

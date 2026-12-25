@@ -1,20 +1,31 @@
 import { useMemo, useRef, useState } from "react";
-import type { Initiative } from "../../shared/types";
+import type { Initiative, Milestone } from "../../shared/types";
 import { useCompact } from "../hooks/use-compact";
 import { dayToIso } from "../lib/dates";
-import { GROUP_H, type Group, ganttViews, HEAD_H, LABEL_W, layoutGantt, PHASE_W } from "../lib/gantt";
-import type { Index } from "../lib/model";
+import { FONT, GROUP_H, type Group, ganttViews, HEAD_H, LABEL_W, layoutGantt, PHASE_W } from "../lib/gantt";
+import { clip, type Index } from "../lib/model";
 import type { Slot } from "../lib/schedule";
 import { CompactGantt } from "./gantt-compact";
+import { MilestoneDialog } from "./milestone-dialog";
+import { Button } from "./ui/button";
 
-type Props = { groups: Group[]; idx: Index; slots: Map<string, Slot>; base: number; order: string[] };
+type Props = {
+  groups: Group[];
+  idx: Index;
+  slots: Map<string, Slot>;
+  base: number;
+  order: string[];
+  milestones: Milestone[];
+  titleOf: (slug: string) => string;
+  onMilestone: (m: Milestone) => void;
+};
 
-function GanttSvg({ groups, idx, slots, base, order }: Props) {
+function GanttSvg({ groups, idx, slots, base, order, milestones, titleOf, onMilestone }: Props) {
   // たたんだ行（子を隠す）。依存の矢印は見えている祖先の行へつなぎ直される。
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   const layout = useMemo(
-    () => layoutGantt(groups, idx, slots, base, order, folded),
-    [groups, idx, slots, base, order, folded],
+    () => layoutGantt(groups, idx, slots, base, order, folded, undefined, milestones.length ? milestones : null),
+    [groups, idx, slots, base, order, folded, milestones],
   );
   const headRef = useRef<HTMLDivElement>(null);
   const toggle = (id: string) =>
@@ -76,6 +87,14 @@ function GanttSvg({ groups, idx, slots, base, order }: Props) {
           {days.map(
             (d) => d.weekend && <rect key={d.iso} className="wkend" x={d.x} y={HEAD_H} width={30} height={bodyH} />,
           )}
+          {layout.marks && (
+            <g className="grow">
+              <rect className="ghead" x={0} y={layout.marks.y} width={width} height={GROUP_H} />
+              <text className="gtitle" x={8} y={layout.marks.y + 21}>
+                マイルストーン
+              </text>
+            </g>
+          )}
           {layout.groups.map((g) => (
             <g key={g.title} className="grow">
               <rect className="ghead" x={0} y={g.y} width={width} height={GROUP_H} />
@@ -85,6 +104,33 @@ function GanttSvg({ groups, idx, slots, base, order }: Props) {
             </g>
           ))}
           <line className="today" x1={layout.todayX} y1={HEAD_H} x2={layout.todayX} y2={height} />
+          {layout.marks?.rows.map(({ milestone: m, ...r }) => (
+            // biome-ignore lint/a11y/useSemanticElements: SVG の中なので button 要素は使えない
+            <g
+              key={m.id}
+              className="row mark"
+              data-id={m.id}
+              role="button"
+              tabIndex={0}
+              aria-label={`${m.date} ${m.name}（${titleOf(m.initiative)}）を変更する`}
+              onClick={() => onMilestone(m)}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" && e.key !== " ") return;
+                e.preventDefault();
+                onMilestone(m);
+              }}
+            >
+              <title>{`${m.id} ${m.name}\n${titleOf(m.initiative)}\n${m.date}`}</title>
+              <rect className="hit" x={0} y={r.y} width={width} height={30} />
+              <text className="lbl" x={22} y={r.textY}>
+                {clip(`${r.path ? "" : `${m.date} `}${m.name}（${titleOf(m.initiative)}）`, LABEL_W - 36, FONT)}
+              </text>
+              {r.path && <path className="ms" d={r.path} />}
+              <text className="ms-t" x={r.text.x} y={r.textY} textAnchor={r.text.anchor}>
+                {r.text.body}
+              </text>
+            </g>
+          ))}
           {layout.deps.map((d) => (
             <path
               key={`${d.from}-${d.to}`}
@@ -199,6 +245,7 @@ const LEGEND: [string, string][] = [
   ["auto", "開始を自動で置いた"],
   ["open", "終わりを自動で見積もった"],
   ["due", "期限"],
+  ["ms", "マイルストーン"],
   ["sum", "子をまとめた親"],
 ];
 
@@ -209,6 +256,9 @@ export function GanttSection({
   base,
   order,
   titleOf,
+  milestones,
+  actor,
+  onSaved,
 }: {
   active: Initiative[];
   idx: Index;
@@ -216,8 +266,15 @@ export function GanttSection({
   base: number;
   order: string[];
   titleOf: (slug: string) => string;
+  milestones: Milestone[];
+  actor: string;
+  onSaved: () => void;
 }) {
-  const views = useMemo(() => ganttViews(active, idx, slots, base, titleOf), [active, idx, slots, base, titleOf]);
+  const views = useMemo(
+    () => ganttViews(active, idx, slots, base, titleOf, milestones),
+    [active, idx, slots, base, titleOf, milestones],
+  );
+  const [editing, setEditing] = useState<Milestone | "new" | null>(null);
   const [sel, setSel] = useState("all");
   const view = views.find((v) => v.key === sel) ?? views[0];
   const compact = useCompact();
@@ -233,6 +290,22 @@ export function GanttSection({
         ))}
       </select>
     </label>
+  );
+  const add = active.length > 0 && (
+    <Button className="create-button" onClick={() => setEditing("new")}>
+      マイルストーンを追加
+    </Button>
+  );
+  const dialog = editing && (
+    <MilestoneDialog
+      milestone={editing === "new" ? null : editing}
+      current={editing === "new" ? null : (milestones.find((m) => m.id === editing.id) ?? null)}
+      initiatives={active}
+      initiative={view.key === "all" ? active[0].id : view.key}
+      actor={actor}
+      onSaved={onSaved}
+      onClose={() => setEditing(null)}
+    />
   );
   const legend = (
     <div className="legend">
@@ -263,7 +336,12 @@ export function GanttSection({
           order={order}
           picker={picker}
           legend={legend}
+          milestones={view.milestones}
+          titleOf={titleOf}
+          onMilestone={setEditing}
+          add={add}
         />
+        {dialog}
       </section>
     );
   return (
@@ -273,12 +351,25 @@ export function GanttSection({
         日付のないタスクは、今日（{dayToIso(base)}）から依存と見積もり（なければ 1 日）で前に詰めて置いています。
         矢印は先行タスクから後続タスクへ向かい、赤はまだ終わっていない依存です。行にカーソルを置くと詳しく出ます。
         題名とバーを押すとタスクの詳細、↗ は外部リンク（GitHub の Issue・PR など）を開きます。▼ で子をたたみます。
+        マイルストーンは、押すと変更と削除ができます。
       </p>
-      <div className="gbar">{picker}</div>
+      <div className="gbar">
+        {picker} {add}
+      </div>
       {legend}
       <div className="gview" key={view.key}>
-        <GanttSvg groups={view.groups} idx={idx} slots={slots} base={base} order={order} />
+        <GanttSvg
+          groups={view.groups}
+          idx={idx}
+          slots={slots}
+          base={base}
+          order={order}
+          milestones={view.milestones}
+          titleOf={titleOf}
+          onMilestone={setEditing}
+        />
       </div>
+      {dialog}
     </section>
   );
 }

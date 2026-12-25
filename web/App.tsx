@@ -200,7 +200,17 @@ export function App() {
             )}
             <DepGraphSection idx={idx} />
           </div>
-          <GanttSection active={active} idx={idx} slots={slots} base={base} order={order} titleOf={titleOf} />
+          <GanttSection
+            active={active}
+            idx={idx}
+            slots={slots}
+            base={base}
+            order={order}
+            titleOf={titleOf}
+            milestones={board.milestones}
+            actor={board.me}
+            onSaved={refresh}
+          />
         </main>
       </div>
       {creation && (

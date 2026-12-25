@@ -27,6 +27,8 @@ const failure = (message: string) => ({ content: [{ type: "text" as const, text:
 
 const id = z.string().describe("タスクの id（T-<番号>）");
 const version = z.number().int().describe("読んだときの版（show_task や list_tasks の version）");
+const milestoneId = z.string().describe("マイルストーンの id（M-<番号>）");
+const milestoneVersion = z.number().int().describe("読んだときの版（list_milestones の version）");
 const opId = z
   .string()
   .uuid()
@@ -107,6 +109,21 @@ const WRITE_TOOLS: Record<string, { description: string; input: z.ZodRawShape }>
     description: "タスクか取り組みにリンクを足す（取り組みには version は要らない）",
     input: { id: z.string(), version: version.optional(), urls: z.array(z.string()) },
   },
+  add_milestone: {
+    description: "マイルストーン（取り組みの節目）を追加する。日付は YYYY-MM-DD",
+    input: { initiative: z.string(), name: z.string(), date: z.string() },
+  },
+  edit_milestone: {
+    description: "マイルストーンの名前・日付・取り組みを変える（渡したものだけ）",
+    input: {
+      id: milestoneId,
+      version: milestoneVersion,
+      initiative: z.string().optional(),
+      name: z.string().optional(),
+      date: z.string().optional(),
+    },
+  },
+  remove_milestone: { description: "マイルストーンを消す", input: { id: milestoneId, version: milestoneVersion } },
 };
 
 function server(ctx: Ctx): McpServer {
@@ -131,6 +148,15 @@ function server(ctx: Ctx): McpServer {
       inputSchema: z.object({ id: z.string(), all: z.boolean().optional() }),
     },
     async (a) => text(showInitiative(await model(), a.id, { all: a.all })),
+  );
+  s.registerTool(
+    "list_milestones",
+    {
+      description: "マイルストーンの一覧（日付の早い順）",
+      inputSchema: z.object({ initiative: z.string().optional() }),
+    },
+    async (a) =>
+      text([...(await model()).milestones.values()].filter((x) => !a.initiative || x.initiative === a.initiative)),
   );
   s.registerTool(
     "list_tasks",

@@ -60,6 +60,9 @@
   font-size: 0.9rem;
   overflow-wrap: anywhere;
 }
+.create-pending .create-button {
+  margin-bottom: 0.5rem;
+}
 .create-dialog :focus-visible {
   outline: 2px solid var(--foreground);
   outline-offset: 3px;

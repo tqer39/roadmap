@@ -1,6 +1,6 @@
 // 操作の結果（Plan）を、1 回の batch() に入れる文にする。D1 へ書く SQL はこのフォルダーだけに置く
 // （テストで確かめる。設計書 4.1）。
-import type { Initiative, Task } from "../../shared/types";
+import type { Initiative, Milestone, Task } from "../../shared/types";
 import type { Plan } from "../ops/write";
 
 export type OpMeta = { op: string; op_id: string; actor: string; request_hash: string };
@@ -35,11 +35,12 @@ export function statements(db: D1Database, plan: Plan, meta: OpMeta): D1Prepared
   const out: D1PreparedStatement[] = [];
   // 版のガード: 読んだときの版と違えば（行が無くても）NOT NULL でエラーになり、全体が戻る。
   for (const c of plan.changes) {
-    if (c.kind === "task" && c.before) {
+    if (c.kind !== "initiative" && c.before) {
+      const table = c.kind === "task" ? "tasks" : "milestones";
       out.push(
         db
           .prepare(
-            "INSERT INTO write_guard (ok) SELECT CASE WHEN (SELECT version FROM tasks WHERE id = ?) = ? THEN 1 END",
+            `INSERT INTO write_guard (ok) SELECT CASE WHEN (SELECT version FROM ${table} WHERE id = ?) = ? THEN 1 END`,
           )
           .bind(c.before.id, c.before.version),
       );
@@ -53,7 +54,8 @@ export function statements(db: D1Database, plan: Plan, meta: OpMeta): D1Prepared
   );
   for (const c of plan.changes) {
     if (c.kind === "task") out.push(...taskStatements(db, c.before, c.after));
-    else out.push(...initiativeStatements(db, c.before, c.after));
+    else if (c.kind === "initiative") out.push(...initiativeStatements(db, c.before, c.after));
+    else out.push(milestoneStatement(db, c.before, c.after, meta.actor));
     out.push(
       db
         .prepare("INSERT INTO events (at, actor, op_id, task_id, op, before, after) VALUES (?, ?, ?, ?, ?, ?, ?)")
@@ -113,6 +115,37 @@ function taskStatements(db: D1Database, before: Task | null, t: Task): D1Prepare
     if (t.notes !== null) out.push(db.prepare("INSERT INTO notes (task_id, body) VALUES (?, ?)").bind(t.id, t.notes));
   }
   return out;
+}
+
+function milestoneStatement(
+  db: D1Database,
+  before: Milestone | null,
+  after: Milestone | null,
+  actor: string,
+): D1PreparedStatement {
+  if (!after) {
+    return db
+      .prepare(
+        "UPDATE milestones SET deleted_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), version = version + 1, updated_by = ? WHERE id = ?",
+      )
+      .bind(actor, before?.id);
+  }
+  const values = [
+    after.initiative,
+    after.name,
+    after.date,
+    after.version,
+    after.updated_by,
+    after.updated_at,
+    after.id,
+  ];
+  return db
+    .prepare(
+      before
+        ? "UPDATE milestones SET initiative_id = ?, name = ?, date = ?, version = ?, updated_by = ?, updated_at = ? WHERE id = ?"
+        : "INSERT INTO milestones (initiative_id, name, date, version, updated_by, updated_at, id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(...values);
 }
 
 function initiativeStatements(db: D1Database, before: Initiative | null, i: Initiative): D1PreparedStatement[] {

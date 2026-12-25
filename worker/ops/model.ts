@@ -1,8 +1,15 @@
 // D1 から全体を読む（読むだけ）。タスクは数百件の規模なので、検証のために全体を持つ。
-import type { Initiative, Task } from "../../shared/types";
+import type { Initiative, Milestone, Task } from "../../shared/types";
 import type { Index } from "./graph";
 
-export type Model = { tasks: Index; initiatives: Map<string, Initiative> };
+export type Model = {
+  tasks: Index;
+  initiatives: Map<string, Initiative>;
+  /** 日付の早い順 */
+  milestones: Map<string, Milestone>;
+  /** 消したものも含めて、最後に使った節目の番号 */
+  lastMilestone: number;
+};
 
 type TaskRecord = {
   id: string;
@@ -29,7 +36,7 @@ const TASK_FIELDS =
   "id, initiative_id, title, status, blocked_reason, environment, phase, start_date, due_date, estimate, completed, parent_id, duplicate_of, handoff, version, updated_by, updated_at";
 
 export async function loadModel(db: D1Database): Promise<Model> {
-  const [tasks, deps, links, relations, initiatives, initLinks, notes] = await db.batch([
+  const [tasks, deps, links, relations, initiatives, initLinks, notes, milestones] = await db.batch([
     // 長いメモの本文（notes_body）は大きいので、全体には読まない（タスク 1 件を見るときに ops/history.ts で読む）。
     db.prepare(`SELECT ${TASK_FIELDS} FROM tasks ORDER BY ${byNumber}`),
     db.prepare("SELECT task_id, depends_on FROM task_deps ORDER BY rowid"),
@@ -38,6 +45,9 @@ export async function loadModel(db: D1Database): Promise<Model> {
     db.prepare("SELECT id, title, summary, status, environment, target FROM initiatives ORDER BY id"),
     db.prepare("SELECT initiative_id, url FROM initiative_links ORDER BY initiative_id, position"),
     db.prepare("SELECT task_id, body FROM notes"),
+    db.prepare(
+      `SELECT id, initiative_id AS initiative, name, date, version, updated_by, updated_at, deleted_at FROM milestones ORDER BY date, ${byNumber}`,
+    ),
   ]);
   const idx: Index = new Map();
   for (const r of tasks.results as TaskRecord[]) {
@@ -81,5 +91,11 @@ export async function loadModel(db: D1Database): Promise<Model> {
   for (const r of initLinks.results as { initiative_id: string; url: string }[]) {
     inits.get(r.initiative_id)?.links.push(r.url);
   }
-  return { tasks: idx, initiatives: inits };
+  const live = new Map<string, Milestone>();
+  let lastMilestone = 0;
+  for (const { deleted_at, ...m } of milestones.results as (Milestone & { deleted_at: string | null })[]) {
+    lastMilestone = Math.max(lastMilestone, Number(m.id.slice(2)));
+    if (deleted_at === null) live.set(m.id, m);
+  }
+  return { tasks: idx, initiatives: inits, milestones: live, lastMilestone };
 }

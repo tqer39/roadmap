@@ -104,7 +104,7 @@ def verify_snapshot(root: Path, output: Path) -> dict:
     return recorded
 
 
-COUNTED = (*migrate.TABLES, "events", "ops", "write_guard")
+COUNTED = (*migrate.TABLES, "milestones", "events", "ops", "write_guard")
 
 
 def counts(database: str, *, cwd: Path, local: bool, persist_to: Path | None) -> dict[str, int]:

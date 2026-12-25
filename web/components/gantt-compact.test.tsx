@@ -40,6 +40,9 @@ async function render(list = tasks) {
         slots={schedule(idx, BASE)}
         base={BASE}
         order={[]}
+        milestones={[]}
+        actor="me"
+        onSaved={() => {}}
         titleOf={(id) => id}
       />,
     ),

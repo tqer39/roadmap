@@ -35,4 +35,10 @@ INSERT INTO task_links (task_id, position, url)
   ('T-5', 0, 'https://example.com/bookshelf/issues/5'))
   WHERE EXISTS (SELECT 1 FROM seed_once);
 
+INSERT INTO milestones (id, initiative_id, name, date)
+  SELECT * FROM (VALUES
+  ('M-1', 'garden', '種まきを始める', date('now', '+7 days')),
+  ('M-2', 'bookshelf', '家族に使ってもらう', date('now', '+12 days')))
+  WHERE EXISTS (SELECT 1 FROM seed_once);
+
 DROP TABLE seed_once;

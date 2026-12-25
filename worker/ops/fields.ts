@@ -17,6 +17,7 @@ export class OpError extends Error {
 export const DATE_MIN = "2000-01-01";
 export const DATE_MAX = "2099-12-31";
 const TASK_ID = /^T-[1-9][0-9]*$/;
+const MILESTONE_ID = /^M-[1-9][0-9]*$/;
 const SLUG = /^[a-z0-9][a-z0-9-]*$/;
 
 const bad = (msg: string): never => {
@@ -34,6 +35,11 @@ export function optText(v: unknown, key: string): string | null {
 
 export function taskId(v: unknown, key = "id"): string {
   if (typeof v !== "string" || !TASK_ID.test(v)) return bad(`${key} は T-<番号> にしてください`);
+  return v;
+}
+
+export function milestoneId(v: unknown): string {
+  if (typeof v !== "string" || !MILESTONE_ID.test(v)) return bad("id は M-<番号> にしてください");
   return v;
 }
 
