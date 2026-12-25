@@ -56,7 +56,8 @@ describe("取り組みのカード", () => {
     expect(tag("running")).toBe("SECTION");
     expect(host.querySelector(".more summary")?.textContent).toBe("ほか 1 件");
     expect([tag("ready"), tag("stuck")]).toEqual(["DETAILS", "DETAILS"]);
-    expect(host.querySelector(".g-stuck summary")?.textContent).toBe("止まっている 1");
+    // たたんでも、読み上げの見出し移動で飛べるようにする
+    expect(host.querySelector(".g-stuck summary h4")?.textContent).toBe("止まっている 1");
   });
 
   it("スマホでも、絞り込んだ欄は開いて見せる", async () => {

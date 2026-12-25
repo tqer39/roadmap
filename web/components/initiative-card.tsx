@@ -117,7 +117,9 @@ function Section({
     return (
       <details className={`grp g-${kind}`}>
         <summary>
-          {label} <span className="n">{items.length}</span>
+          <h4>
+            {label} <span className="n">{items.length}</span>
+          </h4>
         </summary>
         <ul>
           {items.map((t) => (

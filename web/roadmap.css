@@ -113,7 +113,7 @@ font-size:22px;cursor:pointer}
 @media (max-width:600px){header.top,main,.filters{padding-left:16px;padding-right:16px}
 .cards{grid-template-columns:1fr}}
 /* パネルの実際の幅で切り替え、拡大時にも値とリンクの折り返しを保つ。 */
-@container (max-width:300px){
+@container (max-width:400px){
 #detail dl{grid-template-columns:1fr}
 #detail dd a{white-space:normal}}
 .gbar{margin:6px 0 10px}
@@ -239,12 +239,12 @@ background:var(--card);color:var(--fg);font:inherit;cursor:pointer}
 /* カード。取り組みを続けて眺められるよう詰め、押す所は 44px を確保する */
 main h2{margin:12px 0 8px}
 .card{padding:12px}
-.card .summary{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .card .create-button{min-height:44px}
 .grp>summary,.more>summary,.kids>summary,#cards-view>details>summary,#deps>details>summary{padding:11px 0;line-height:22px}
 /* 番号は文字の大きさのまま、押せる範囲だけを広げる */
 .task a.tid{padding:14px 8px;margin:-14px -8px}
 .grp>summary{margin:0}
+.grp>summary h4{display:inline;margin:0;cursor:inherit}
 .g-stuck>summary{color:var(--stuck)}
 .g-ready>summary{color:var(--ready)}
 .zoom button{width:44px;height:44px}
@@ -254,6 +254,8 @@ main h2{margin:12px 0 8px}
 #detail h3{margin:14px 44px 10px 0}
 #detail .close{position:sticky;top:0;right:auto;float:right;z-index:1;width:44px;height:44px;margin:4px -12px 0 0;border-radius:8px;
 background:var(--card)}
+/* 等倍のスマホ（幅 320px ほど）では題目と値を横に並べ、文字を大きくしたときだけ縦に積む */
+@container (min-width:300.1px){#detail dl{grid-template-columns:7em 1fr}}
 #detail dd a{display:inline-block;padding:12px 0;margin:-12px 14px -12px 0;white-space:normal}
 #detail select,#detail input{height:44px;font-size:16px}
 #detail :is(.phase-editor,.hierarchy) button{min-height:44px}
