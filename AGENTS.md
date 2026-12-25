@@ -36,6 +36,10 @@ mise run repo:roadmap -- parent T-2 T-1
 mise run repo:roadmap -- schedule T-2 --start 2027-01-10 --due 2027-01-12 --estimate 3
 mise run repo:roadmap -- link T-2 https://example.com/issues/2
 mise run repo:roadmap -- gantt --json
+mise run repo:roadmap -- milestones --json
+mise run repo:roadmap -- add-milestone garden "種まきを始める" 2027-03-01
+mise run repo:roadmap -- edit-milestone M-3 --date 2027-03-08 --expected-version 1
+mise run repo:roadmap -- remove-milestone M-3
 mise run repo:roadmap -- validate --json
 ```
 

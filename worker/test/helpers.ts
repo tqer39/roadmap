@@ -13,6 +13,7 @@ const TABLES = [
   "task_links",
   "task_deps",
   "tasks",
+  "milestones",
   "initiative_links",
   "initiatives",
 ];
@@ -80,15 +81,16 @@ export async function call(path: string, init: RequestInit = {}) {
 
 /**
  * 書き込みの操作を HTTP で送る。op_id を省くと毎回新しくする。
- * 既存のタスクへの操作で version を省くと、今の版を読んで付ける（読んでから書く、の代わり）。
+ * 既存のタスクとマイルストーンへの操作で version を省くと、今の版を読んで付ける（読んでから書く、の代わり）。
  */
 export async function op(
   name: string,
   args: Record<string, unknown>,
   opts: { op_id?: string; actor?: string; sync?: boolean } = {},
 ): Promise<{ status: number; body: Record<string, unknown> & { error?: string; message?: string } }> {
-  if (typeof args.id === "string" && args.id.startsWith("T-") && !("version" in args)) {
-    const now = await rows<{ version: number }>("SELECT version FROM tasks WHERE id = ?", args.id);
+  if (typeof args.id === "string" && /^[TM]-/.test(args.id) && !("version" in args)) {
+    const table = args.id.startsWith("T-") ? "tasks" : "milestones";
+    const now = await rows<{ version: number }>(`SELECT version FROM ${table} WHERE id = ?`, args.id);
     if (now.length) args = { ...args, version: now[0].version };
   }
   const res = await call(`/api/ops/${name}`, {

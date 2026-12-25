@@ -1,6 +1,6 @@
 // 書き込みの操作。読んだ全体（Model）と引数から、変える行（Plan）を作るだけで、D1 へは書かない。
 // 書くのは Hub だけ（worker/hub/）。MCP・HTTP API・画面が同じ検証を通る（設計書 3.2）。
-import { CLOSED, type Handoff, type Initiative, type Task, type Workspace } from "../../shared/types";
+import { CLOSED, type Handoff, type Initiative, type Milestone, type Task, type Workspace } from "../../shared/types";
 import * as f from "./fields";
 import { OpError } from "./fields";
 import { taskNumber, validateGraph } from "./graph";
@@ -11,7 +11,9 @@ import type { Model } from "./model";
 export type Ctx = { actor: string; now: string; today: string; sync?: boolean };
 export type Change =
   | { kind: "task"; before: Task | null; after: Task }
-  | { kind: "initiative"; before: Initiative | null; after: Initiative };
+  | { kind: "initiative"; before: Initiative | null; after: Initiative }
+  /** after が null なら削除 */
+  | { kind: "milestone"; before: Milestone | null; after: Milestone | null };
 export type Plan = { changes: Change[]; result: unknown };
 type Args = Record<string, unknown>;
 type Op = (m: Model, a: Args, ctx: Ctx) => Plan;
@@ -23,10 +25,8 @@ function getTask(m: Model, id: unknown): Task {
   return t;
 }
 
-/** 1 件のタスクを変える。読んだ版が付いていれば、今の版と同じときだけ通す（設計書 4.3）。 */
-function edit(m: Model, a: Args, ctx: Ctx, fn: (t: Task, before: Task) => void): Plan {
-  const before = getTask(m, a.id);
-  // 読んだ版は必須（省くと、人の画面の古い内容で上書きできてしまう）。
+/** 読んだ版は必須（省くと、人の画面の古い内容で上書きできてしまう）。 */
+function sameVersion(a: Args, before: { id: string; version: number }): void {
   const expected = f.version(a.version);
   if (expected === null) throw new OpError(400, "version（読んだときの版）を付けてください");
   if (expected !== before.version) {
@@ -36,6 +36,32 @@ function edit(m: Model, a: Args, ctx: Ctx, fn: (t: Task, before: Task) => void):
       "version_conflict",
     );
   }
+}
+
+function getInitiative(m: Model, v: unknown): string {
+  const initiative = f.slug(v);
+  if (!m.initiatives.has(initiative)) throw new OpError(404, `取り組み ${initiative} がありません`);
+  return initiative;
+}
+
+function getMilestone(m: Model, a: Args): Milestone {
+  const id = f.milestoneId(a.id);
+  const before = m.milestones.get(id);
+  if (!before) throw new OpError(404, `マイルストーン ${id} がありません`);
+  sameVersion(a, before);
+  return before;
+}
+
+function milestoneDate(v: unknown): string {
+  const date = f.date(v, "date");
+  if (date === null) throw new OpError(400, "date（YYYY-MM-DD）を付けてください");
+  return date;
+}
+
+/** 1 件のタスクを変える。読んだ版が付いていれば、今の版と同じときだけ通す（設計書 4.3）。 */
+function edit(m: Model, a: Args, ctx: Ctx, fn: (t: Task, before: Task) => void): Plan {
+  const before = getTask(m, a.id);
+  sameVersion(a, before);
   const after: Task = structuredClone(before);
   fn(after, before);
   after.version = before.version + 1;
@@ -110,8 +136,7 @@ function handoff(v: unknown): Handoff | null {
 
 export const WRITE_OPS: Record<string, Op> = {
   add_task(m, a, ctx) {
-    const initiative = f.slug(a.initiative);
-    if (!m.initiatives.has(initiative)) throw new OpError(404, `取り組み ${initiative} がありません`);
+    const initiative = getInitiative(m, a.initiative);
     const max = Math.max(0, ...[...m.tasks.keys()].map(taskNumber));
     const t: Task = {
       id: `T-${max + 1}`,
@@ -150,11 +175,7 @@ export const WRITE_OPS: Record<string, Op> = {
       }
       if (a.notes != null) t.notes = f.text(a.notes, "notes");
       if (a.title != null) t.title = f.text(a.title, "title");
-      if (a.initiative != null) {
-        const initiative = f.slug(a.initiative);
-        if (!m.initiatives.has(initiative)) throw new OpError(404, `取り組み ${initiative} がありません`);
-        t.initiative = initiative;
-      }
+      if (a.initiative != null) t.initiative = getInitiative(m, a.initiative);
     }),
 
   set_status: (m, a, ctx) => edit(m, a, ctx, (t) => setStatus(t, f.status(a.status), ctx.today, a.completed)),
@@ -238,6 +259,42 @@ export const WRITE_OPS: Record<string, Op> = {
     };
     return { changes: [{ kind: "initiative", before: null, after }], result: after };
   },
+
+  add_milestone(m, a, ctx) {
+    const after: Milestone = {
+      id: `M-${m.lastMilestone + 1}`,
+      initiative: getInitiative(m, a.initiative),
+      name: f.text(a.name, "name"),
+      date: milestoneDate(a.date),
+      version: 1,
+      updated_by: ctx.actor,
+      updated_at: ctx.now,
+    };
+    return { changes: [{ kind: "milestone", before: null, after }], result: after };
+  },
+
+  /** 渡したものだけを変える。 */
+  edit_milestone(m, a, ctx) {
+    const before = getMilestone(m, a);
+    if (a.initiative == null && a.name == null && a.date == null) {
+      throw new OpError(400, "initiative・name・date のどれかを付けてください");
+    }
+    const after: Milestone = {
+      ...before,
+      ...(a.initiative == null ? {} : { initiative: getInitiative(m, a.initiative) }),
+      ...(a.name == null ? {} : { name: f.text(a.name, "name") }),
+      ...(a.date == null ? {} : { date: milestoneDate(a.date) }),
+      version: before.version + 1,
+      updated_by: ctx.actor,
+      updated_at: ctx.now,
+    };
+    return { changes: [{ kind: "milestone", before, after }], result: after };
+  },
+
+  remove_milestone(m, a) {
+    const before = getMilestone(m, a);
+    return { changes: [{ kind: "milestone", before, after: null }], result: before };
+  },
 };
 
 /** 操作ごとに受け付ける引数。知らない引数は黙って捨てずに断る。 */
@@ -272,6 +329,9 @@ const ARGS: Record<string, string[]> = {
   claim: EDIT,
   link: [...EDIT, "urls"],
   add_initiative: ["id", "title", "summary", "status", "environment", "target", "links"],
+  add_milestone: ["initiative", "name", "date"],
+  edit_milestone: [...EDIT, "initiative", "name", "date"],
+  remove_milestone: EDIT,
 };
 
 export function planWrite(op: string, m: Model, args: unknown, ctx: Ctx): Plan {

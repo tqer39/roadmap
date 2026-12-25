@@ -233,6 +233,17 @@ MCP クライアントには `https://<自分のホスト名>/mcp` を Streamabl
 設定のキーはクライアントごとに異なるため、そのクライアントの remote MCP / OAuth の手順に従ってください。
 `next_tasks`、`show_task`、`add_initiative`、`add_task`、`set_status` などを CLI と同じ検証で使えます。
 
+### マイルストーン
+
+取り組みごとに、名前と日付を持つ節目を置けます。ガントの先頭の帯に、進めているすべての取り組みの節目が日付の順に並びます。
+
+- **画面**: 「マイルストーンを追加」で足し、帯の行を押すと変更と削除ができます。
+- **CLI**: `milestones`・`add-milestone`・`edit-milestone`・`remove-milestone`（例は [AGENTS.md](AGENTS.md)）
+- **MCP**: `list_milestones`・`add_milestone`・`edit_milestone`・`remove_milestone`
+
+画面に出るのは、14 日前より後の日付で、進めている取り組みのものだけです。ほかは CLI か MCP で見て変えます。
+Linear とは同期しません。YAML には置き場がないので、YAML への書き出しにも含まれません。
+
 ## 作業の Item と PR を自動で写す
 
 `repo:sync` は、エージェントの作業を Item で管理するツールの Item と GitHub の PR を読み、タスクとして roadmap に写します。

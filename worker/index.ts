@@ -108,6 +108,7 @@ app.get("/api/board", async (c) => {
     phases: [...PHASES],
     initiatives: [...m.initiatives.values()],
     tasks: [...m.tasks.values()],
+    milestones: [...m.milestones.values()],
   };
   return c.json(board);
 });
@@ -119,6 +120,8 @@ app.get("/api/initiatives", async (c) => c.json(initiativeSummaries(await loadMo
 app.get("/api/initiatives/:id", async (c) =>
   c.json(showInitiative(await loadModel(c.env.DB), c.req.param("id"), { all: flag(c, "all") })),
 );
+
+app.get("/api/milestones", async (c) => c.json([...(await loadModel(c.env.DB)).milestones.values()]));
 
 app.get("/api/tasks", async (c) =>
   c.json(

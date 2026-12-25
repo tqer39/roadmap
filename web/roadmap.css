@@ -1,8 +1,8 @@
 /* src/roadmap/render.py と gantt.py から移し、React 画面向けに調整したスタイル。 */
 :root{--bg:#f6f7f9;--fg:#1d2330;--muted:#667085;--card:#fff;--line:#d9dde5;
---run:#2563eb;--stuck:#d92d20;--ready:#079455;--idle:#98a2b3;--closed:#c0c5cf;--bar:#079455}
+--run:#2563eb;--stuck:#d92d20;--ready:#079455;--idle:#98a2b3;--closed:#c0c5cf;--bar:#079455;--ms:#7c3aed}
 @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--fg:#e6e8ec;--muted:#98a2b3;--card:#181b22;
---line:#2c313c;--run:#5b8def;--stuck:#f97066;--ready:#32d583;--idle:#667085;--closed:#3a404c;--bar:#32d583}}
+--line:#2c313c;--run:#5b8def;--stuck:#f97066;--ready:#32d583;--idle:#667085;--closed:#3a404c;--bar:#32d583;--ms:#a78bfa}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 -apple-system,BlinkMacSystemFont,
 "Hiragino Sans","Noto Sans JP",sans-serif}
@@ -151,6 +151,10 @@ border-bottom:1px solid var(--line)}
 .gantt .late,.gantt .why{fill:var(--stuck);font-size:13px}
 .gantt .due{fill:var(--fg);stroke:var(--bg);stroke-width:1}
 .gantt .due.late{fill:var(--stuck)}
+.gantt .ms{fill:var(--ms)}
+.gantt .ms-t{fill:var(--ms);font-size:12px;font-weight:bold}
+.gantt .mark{cursor:pointer}
+.lg.ms i{background:var(--ms);transform:rotate(45deg) scale(.8)}
 .gantt .due-out{font-size:12px;fill:var(--muted)}
 .gantt .due-out.late{fill:var(--stuck)}
 .gantt .ph-tag{opacity:.9}
@@ -270,6 +274,8 @@ background:var(--card)}
 /* 線の上でも題名が読めるよう、文字の後ろだけを地の色で塗る */
 .gname>span:first-child{display:block;width:fit-content;max-width:100%;margin-top:3px;padding:0 3px;overflow:hidden;
 background:var(--card);line-height:22px;text-overflow:ellipsis;white-space:nowrap}
+/* button は中身を縦の中央に置くので、印に重ならないよう上へ寄せる */
+.gmark{display:flex;align-items:flex-start;padding:0 8px;border:0;background:none;color:var(--fg);font:inherit;text-align:left;cursor:pointer}
 .gname small{color:var(--muted);font-size:12px}
 .gname.s-stuck{color:var(--stuck)}
 .gname.s-closed{color:var(--muted)}

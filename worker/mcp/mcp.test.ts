@@ -277,6 +277,23 @@ describe("MCP サーバー", () => {
     await client.close();
   });
 
+  it("マイルストーンを一覧・追加・変更・削除できる", async () => {
+    const client = await connect(await authorize("owner", true));
+    const run = async (name: string, args: Record<string, unknown>) => {
+      const out = await client.callTool({ name, arguments: args });
+      expect(out.isError).toBeFalsy();
+      return json(out);
+    };
+    const op_id = () => crypto.randomUUID();
+    const added = await run("add_milestone", { op_id: op_id(), initiative: "trip", name: "出発", date: "2027-07-20" });
+    const args = { op_id: op_id(), id: added.id, version: added.version, name: "帰宅" };
+    const edited = await run("edit_milestone", args);
+    expect(await run("list_milestones", { initiative: "trip" })).toEqual([edited]);
+    expect(edited).toMatchObject({ name: "帰宅", date: "2027-07-20", version: 2 });
+    await run("remove_milestone", { op_id: op_id(), id: added.id, version: 2 });
+    expect(await run("list_milestones", { initiative: "trip" })).toEqual([]);
+  });
+
   it("発見 → 登録 → 認可 → ツールの一覧・読む・書くまでできる", async () => {
     const grant = await authorize("owner", true);
     const client = await connect(grant);

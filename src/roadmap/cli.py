@@ -282,6 +282,11 @@ def cmd_add_initiative(rm: Roadmap, args) -> None:
     out(args, data, f"追加しました: {args.slug}")
 
 
+def cmd_milestone(rm: Roadmap, args) -> None:
+    """API では execute が先に処理する。YAML には置き場がない。"""
+    fail("マイルストーンは source = api で使ってください")
+
+
 def cmd_status(rm: Roadmap, args) -> None:
     t, doc = get_task(rm, args.id)
     if doc.kind == "archive" and args.status not in CLOSED:
@@ -566,6 +571,23 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--environment", type=environment)
     sp.add_argument("--target", help="目標日 YYYY-MM-DD")
 
+    sp = add("milestones", cmd_milestone, "マイルストーンの一覧（日付の早い順）")
+    sp.add_argument("-i", "--initiative")
+
+    sp = add("add-milestone", cmd_milestone, "取り組みにマイルストーンを追加")
+    sp.add_argument("initiative")
+    sp.add_argument("name")
+    sp.add_argument("date", type=iso_date)
+
+    sp = add("edit-milestone", cmd_milestone, "マイルストーンの名前・日付・取り組みを変える")
+    sp.add_argument("id", metavar="M-ID")
+    sp.add_argument("--name")
+    sp.add_argument("--date", type=iso_date)
+    sp.add_argument("-i", "--initiative")
+
+    sp = add("remove-milestone", cmd_milestone, "マイルストーンを消す")
+    sp.add_argument("id", metavar="M-ID")
+
     sp = add("status", cmd_status, "タスクの状態を変える")
     sp.add_argument("id")
     sp.add_argument("status", choices=STATUSES)
@@ -632,11 +654,14 @@ def main(argv: list[str] | None = None) -> None:
         "schedule",
         "link",
         "archive",
+        "add-milestone",
+        "edit-milestone",
+        "remove-milestone",
     }
     if args.expected_version is not None and (
-        not writing or args.cmd in ("add", "add-initiative", "archive")
+        not writing or args.cmd in ("add", "add-initiative", "add-milestone", "archive")
     ):
-        fail("--expected-version はタスクの更新で使ってください")
+        fail("--expected-version はタスクとマイルストーンの更新で使ってください")
     if args.op_id is not None and (not writing or args.cmd == "archive"):
         fail("--op-id は API の書き込みで使ってください")
     if writing:
@@ -714,6 +739,9 @@ def execute(root: Path, args, config: dict, locked: bool = False) -> None:
             result = client.command(args)
             if args.cmd == "archive":
                 human = "（移動なし: API は閉じたタスクも保持します）"
+            elif args.cmd.endswith("-milestone"):
+                verb = {"add": "追加", "edit": "更新", "remove": "削除"}[args.cmd.split("-")[0]]
+                human = f"{verb}しました: {result['id']} {result['date']} {result['name']}"
             elif args.cmd in ("add", "add-initiative"):
                 human = f"追加しました: {result['id']} {result['title']}"
             else:
@@ -722,6 +750,21 @@ def execute(root: Path, args, config: dict, locked: bool = False) -> None:
                 args,
                 result,
                 human,
+            )
+            return
+        if args.cmd == "milestones":
+            rows = [
+                m
+                for m in client.milestones()
+                if not args.initiative or m["initiative"] == args.initiative
+            ]
+            out(
+                args,
+                rows,
+                "\n".join(
+                    f"{m['date']}  {m['id']:<5} {m['name']} [{m['initiative']}]" for m in rows
+                )
+                or "（マイルストーンはありません）",
             )
             return
         if args.cmd == "next":

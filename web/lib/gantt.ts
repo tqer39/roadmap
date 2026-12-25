@@ -1,5 +1,5 @@
 // ガントチャートの計算（src/roadmap/gantt.py の移植）。DOM を使わず、描くための座標を返す。
-import type { Initiative, Task } from "../../shared/types";
+import type { Initiative, Milestone, Task } from "../../shared/types";
 import { dayToIso, isoToDay, weekday, ymd } from "./dates";
 import { CLOSED, clip, type Index, type State, stateOf, taskNum, taskUrl, textWidth } from "./model";
 import type { Slot } from "./schedule";
@@ -133,7 +133,7 @@ export type GanttScope = "running" | "stuck" | "ready" | "open" | "all";
 export const inScope = (scope: GanttScope, state: State): boolean =>
   scope === "all" || (scope === "open" ? state !== "closed" : state === scope);
 
-export type GanttView = { key: string; label: string; groups: Group[]; count: number };
+export type GanttView = { key: string; label: string; groups: Group[]; count: number; milestones: Milestone[] };
 
 /** 取り組み選択の中身。「すべて」と、取り組みごと（他の取り組みにある依存先も行に足す）。 */
 export function ganttViews(
@@ -142,25 +142,31 @@ export function ganttViews(
   slots: Map<string, Slot>,
   base: number,
   titleOf: (slug: string) => string,
+  milestones: Milestone[] = [],
 ): GanttView[] {
+  // タスクと同じく、過ぎて間もないものまで出す
+  const recent = milestones.filter((m) => isoToDay(m.date) >= base - RECENT_DAYS);
+  const of = (slug: string) => recent.filter((m) => m.initiative === slug);
   const per = active
     .map((i): [Initiative, string[]] => [i, visibleTasks(i.id, idx, slots, base)])
-    .filter(([, v]) => v.length);
-  const mk = (key: string, label: string, groups: Group[]): GanttView => ({
+    .filter(([i, v]) => v.length || of(i.id).length);
+  const mk = (key: string, label: string, groups: Group[], marks: Milestone[]): GanttView => ({
     key,
     label,
     groups,
     count: groups.reduce((n, g) => n + g[1].length, 0),
+    milestones: marks,
   });
   const views = [
     mk(
       "all",
       "すべて",
-      per.map(([i, v]): Group => [i.title, v]),
+      per.filter(([, v]) => v.length).map(([i, v]): Group => [i.title, v]),
+      recent.filter((m) => active.some((i) => i.id === m.initiative)),
     ),
   ];
   for (const [i, tids] of per) {
-    const groups: Group[] = [[i.title, tids]];
+    const groups: Group[] = tids.length ? [[i.title, tids]] : [];
     // 他の取り組みにある依存先も行として出し、矢印が切れないようにする
     const outside = new Map<string, string[]>();
     for (const tid of tids) {
@@ -172,7 +178,7 @@ export function ganttViews(
       }
     }
     for (const [o, ds] of outside) groups.push([`${titleOf(o)}（依存先）`, ds]);
-    views.push(mk(i.id, i.title, groups));
+    views.push(mk(i.id, i.title, groups, of(i.id)));
   }
   return views;
 }
@@ -209,6 +215,14 @@ export type GanttRow = {
   srRight: boolean;
 };
 
+/** マイルストーンの行。日付が軸の外なら path は null で、端に日付を出す。 */
+export type GanttMark = {
+  milestone: Milestone;
+  y: number;
+  textY: number;
+  path: string | null;
+  text: { x: number; anchor: "start" | "end"; body: string };
+};
 export type GanttDay = { x: number; iso: string; day: number; weekend: boolean; month: string | null; wd: string };
 export type GanttDep = { path: string; from: string; to: string; wait: boolean; far: boolean };
 export type GanttLayout =
@@ -219,6 +233,8 @@ export type GanttLayout =
       height: number;
       days: GanttDay[];
       groups: { y: number; title: string }[];
+      /** 先頭に置くマイルストーンの帯。渡されなければ null */
+      marks: { y: number; rows: GanttMark[] } | null;
       rows: GanttRow[];
       deps: GanttDep[];
       todayX: number;
@@ -237,6 +253,7 @@ export function layoutGantt(
   phaseOrder: string[],
   folded: ReadonlySet<string> = new Set(),
   geometry: Geometry = WIDE,
+  milestones: Milestone[] | null = null,
 ): GanttLayout {
   const { labelW, dayW, rowH, groupH, headH, barH, barY, bend, noteW, behind, ahead } = geometry;
   type RowSrc = { kind: "group"; title: string } | { kind: "task"; id: string };
@@ -252,13 +269,14 @@ export function layoutGantt(
   const hasKids = new Set([...ancs.values()].filter((a) => a.length).map((a) => a[0]));
   const tids = src.flatMap((r) => (r.kind === "task" ? [r.id] : []));
   // 題名を図の外に置くときは、行がなくても取り組みの見出しを並べる
-  if (labelW ? !tids.length : !src.length) return { empty: true };
+  if ((labelW ? !tids.length : !src.length) && !milestones) return { empty: true };
   const slotOf = (id: string) => slots.get(id) as Slot;
   const taskOf = (id: string) => idx.get(id) as Task;
 
   // 期限も軸の範囲に含める。ただし今日から PAST_LIMIT 日前〜FUTURE_LIMIT 日後で切り、
   // その外の期限は端に日付付きで示す。
   const dues = tids.flatMap((t) => (taskOf(t).due ? [isoToDay(taskOf(t).due as string)] : []));
+  dues.push(...(milestones ?? []).map((m) => isoToDay(m.date)));
   const lo = base - PAST_LIMIT;
   const hi = base + FUTURE_LIMIT;
   const first = Math.min(Math.max(Math.min(...tids.map((t) => slotOf(t).start), ...dues), lo), base - behind);
@@ -312,6 +330,30 @@ export function layoutGantt(
   const ys = new Map<string, number>();
   const groupYs: { y: number; title: string }[] = [];
   let y = headH;
+  let marks: { y: number; rows: GanttMark[] } | null = null;
+  if (milestones) {
+    marks = { y, rows: [] };
+    y += groupH;
+    for (const m of milestones) {
+      const d = isoToDay(m.date);
+      const cy = y + barY;
+      const cx = x(d) + dayW / 2;
+      const left = d < first;
+      const inside = !left && d <= last;
+      marks.rows.push({
+        milestone: m,
+        y,
+        textY: cy + FONT / 2 - 2,
+        path: inside ? `M${cx},${cy - 8} L${cx + 8},${cy} L${cx},${cy + 8} L${cx - 8},${cy} z` : null,
+        text: inside
+          ? { x: cx + 12, anchor: "start", body: `${Number(m.date.slice(5, 7))}/${Number(m.date.slice(8))}` }
+          : left
+            ? { x: edgeL, anchor: "start", body: `← ${m.date}` }
+            : { x: edgeR, anchor: "end", body: `${m.date} →` },
+      });
+      y += rowH;
+    }
+  }
   for (const r of src) {
     if (r.kind === "group") {
       groupYs.push({ y, title: r.title });
@@ -472,6 +514,7 @@ export function layoutGantt(
     height,
     days,
     groups: groupYs,
+    marks,
     rows,
     deps,
     todayX: x(base),

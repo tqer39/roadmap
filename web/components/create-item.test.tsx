@@ -20,7 +20,7 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  board = { today: "2027-01-01", me: "dev", phases: [...PHASES], tasks: [], initiatives: [] };
+  board = { today: "2027-01-01", me: "dev", phases: [...PHASES], tasks: [], milestones: [], initiatives: [] };
   writes = [];
   behavior = "success";
   lost = false;

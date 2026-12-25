@@ -1,5 +1,5 @@
 import type * as React from "react";
-import { cn } from "@/lib/utils";
+import { cn } from "../../lib/utils";
 
 // shadcn/ui の Card（https://ui.shadcn.com/docs/components/card）を写したもの
 function Card({ className, ...props }: React.ComponentProps<"div">) {

@@ -64,6 +64,17 @@ export type Initiative = {
   links: string[];
 };
 
+/** 取り組みの節目（マイルストーン）。 */
+export type Milestone = {
+  id: string;
+  initiative: string;
+  name: string;
+  date: string;
+  version: number;
+  updated_by: string | null;
+  updated_at: string | null;
+};
+
 /** 画面が 1 回で読む全体（GET /api/board）。today は TIME_ZONE での今日、me は events の actor。 */
 export type Board = {
   today: string;
@@ -71,6 +82,7 @@ export type Board = {
   phases: string[];
   initiatives: Initiative[];
   tasks: Task[];
+  milestones: Milestone[];
 };
 
 /** /api/live の WebSocket で Hub が送る知らせ。受けたら画面は /api/board を取り直す。 */

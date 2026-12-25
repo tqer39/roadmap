@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Model } from "./model";
 import { planWrite } from "./write";
 
-const model = (): Model => ({ initiatives: new Map(), tasks: new Map() });
+const model = (): Model => ({ initiatives: new Map(), tasks: new Map(), milestones: new Map(), lastMilestone: 0 });
 const ctx = { actor: "sample", now: "2027-01-01T00:00:00Z", today: "2027-01-01" };
 
 describe("取り組みの作成計画", () => {

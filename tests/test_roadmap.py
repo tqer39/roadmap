@@ -42,6 +42,15 @@ def fake_api(monkeypatch):
             "notes": None,
         },
         "initiative": {"id": "demo", "title": "Demo", "summary": "目的", "status": "active"},
+        "milestone": {
+            "id": "M-3",
+            "initiative": "demo",
+            "name": "節目",
+            "date": "2027-01-10",
+            "version": 4,
+            "updated_by": "tester",
+            "updated_at": "2026-12-12T00:00:00Z",
+        },
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -74,6 +83,8 @@ def fake_api(monkeypatch):
                 result = state["initiative"]
             elif self.path == "/api/next":
                 result = state.get("next_tasks", [{**state["task"], "unmet": []}])
+            elif self.path == "/api/milestones":
+                result = [state["milestone"]]
             elif self.path == "/api/tasks?all=true":
                 result = [state["task"]]
             else:
@@ -110,6 +121,9 @@ def fake_api(monkeypatch):
                 and params.get("version") != state["task"]["version"]
             ):
                 self.reply(409, {"error": "version_conflict", "message": "版違い"})
+                return
+            if self.path.endswith("_milestone"):
+                self.reply(200, {**state["milestone"], **params})
                 return
             if self.path.endswith("add_initiative"):
                 self.reply(200, {"status": "active", **params})
@@ -170,6 +184,26 @@ def fake_api(monkeypatch):
 
 def use_api(root, state):
     (root / "roadmap.toml").write_text(f'source = "api"\napi_url = "{state["url"]}"\n')
+
+
+def test_milestones_are_listed_from_api_only(tmp_path, monkeypatch, capsys, fake_api):
+    root = make_repo(tmp_path, [])
+    with pytest.raises(SystemExit, match="source = api"):
+        run(monkeypatch, root, capsys, "milestones")
+    use_api(root, fake_api)
+    listed = run(monkeypatch, root, capsys, "milestones", "-i", "demo")
+    assert listed == [
+        {
+            "id": "M-3",
+            "initiative": "demo",
+            "name": "節目",
+            "date": "2027-01-10",
+            "version": 4,
+        }
+    ]
+    assert run(monkeypatch, root, capsys, "milestones", "-i", "other") == []
+    with pytest.raises(SystemExit, match="M-9 がありません"):
+        run(monkeypatch, root, capsys, "remove-milestone", "M-9")
 
 
 def test_only_sync_marks_its_writes(tmp_path, monkeypatch, fake_api):
@@ -356,6 +390,21 @@ def test_api_reads_keep_cli_json(tmp_path, monkeypatch, capsys, fake_api, comman
             "link",
             {"id": "demo", "urls": ["https://example.com"]},
         ),
+        (
+            ("add-milestone", "demo", "公開", "2027-01-15"),
+            "add_milestone",
+            {"initiative": "demo", "name": "公開", "date": "2027-01-15"},
+        ),
+        (
+            ("edit-milestone", "M-3", "--date", "2027-02-01"),
+            "edit_milestone",
+            {"id": "M-3", "version": 4, "date": "2027-02-01"},
+        ),
+        (
+            ("remove-milestone", "M-3", "--expected-version", "2"),
+            "remove_milestone",
+            {"id": "M-3", "version": 2},
+        ),
     ],
 )
 def test_api_writes_contract(tmp_path, monkeypatch, capsys, fake_api, command, op, params):
@@ -371,7 +420,9 @@ def test_api_writes_contract(tmp_path, monkeypatch, capsys, fake_api, command, o
     if command[1] == "T-1":
         params = {**params, "id": "T-1", "version": 7}
     assert body["args"] == params
-    assert "version" not in result and "updated_by" not in result
+    assert "updated_by" not in result
+    # マイルストーンの版は、ほかに見る所がないので出す
+    assert ("version" in result) == op.endswith("_milestone")
     assert (root / "initiatives/demo.yaml").read_bytes() == before
 
 

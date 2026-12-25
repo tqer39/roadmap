@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { Milestone } from "../../shared/types";
 import { dayToIso } from "../lib/dates";
 import {
   compactGeometry,
@@ -40,10 +41,28 @@ type Props = {
   order: string[];
   picker: ReactNode;
   legend: ReactNode;
+  milestones: Milestone[];
+  titleOf: (slug: string) => string;
+  onMilestone: (m: Milestone) => void;
+  add: ReactNode;
 };
+/** マイルストーンの帯をたたむときの目印。取り組みの id には使えない文字にする */
+const MARKS = "#milestones";
 
 /** スマホのガント。題名を棒の上の行に置いて左に固定し、画面の幅をすべて期間に使う。 */
-export function CompactGantt({ groups, idx, slots, base, order, picker, legend }: Props) {
+export function CompactGantt({
+  groups,
+  idx,
+  slots,
+  base,
+  order,
+  picker,
+  legend,
+  milestones,
+  titleOf,
+  onMilestone,
+  add,
+}: Props) {
   const [scope, setScope] = useState<GanttScope>("running");
   const [dayW, setDayW] = useState<number>(12);
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
@@ -64,8 +83,9 @@ export function CompactGantt({ groups, idx, slots, base, order, picker, legend }
       const slug = idx.get(tids[0])?.initiative ?? title;
       return [title, folded.has(slug) ? [] : tids.filter((id) => inScope(scope, states.get(id) as State))];
     });
-    return layoutGantt(shown, idx, slots, base, order, undefined, compactGeometry(dayW));
-  }, [groups, idx, slots, base, order, states, scope, folded, dayW]);
+    const marks = !milestones.length ? null : folded.has(MARKS) ? [] : milestones;
+    return layoutGantt(shown, idx, slots, base, order, undefined, compactGeometry(dayW), marks);
+  }, [groups, idx, slots, base, order, states, scope, folded, dayW, milestones]);
   const total = (s: GanttScope) =>
     groups.reduce((n, g) => n + g[1].filter((id) => inScope(s, states.get(id) as State)).length, 0);
 
@@ -99,7 +119,19 @@ export function CompactGantt({ groups, idx, slots, base, order, picker, legend }
     return () => observer.disconnect();
   }, [place, width]);
 
-  if (layout.empty) return <p className="empty">表示するタスクはありません</p>;
+  if (layout.empty)
+    return (
+      <>
+        {add}
+        <p className="empty">表示するタスクはありません</p>
+      </>
+    );
+  const toggle = (slug: string) =>
+    setFolded((f) => {
+      const n = new Set(f);
+      if (!n.delete(slug)) n.add(slug);
+      return n;
+    });
   const { height, days } = layout;
   const geometry = compactGeometry(dayW);
   return (
@@ -133,14 +165,15 @@ export function CompactGantt({ groups, idx, slots, base, order, picker, legend }
         >
           今日へ
         </button>
+        {add}
         <details className="ghelp">
           <summary>見方</summary>
           <p className="note">
             行を押すとタスクの詳細、取り組みの名前を押すとその中をたたみます。日付のないタスクは、今日（
             {dayToIso(base)}
             ）から依存と見積もりで置いています。矢印は先行から後続へ向かい、赤はまだ終わっていない依存です。
-            見出しの「閉じた」は全期間の件数で、図に出すのは最近 {RECENT_DAYS}{" "}
-            日に終わったものと、未完了のタスクの依存先・親だけです。
+            マイルストーンの行は、押すと変更と削除ができます。見出しの「閉じた」は全期間の件数で、図に出すのは最近{" "}
+            {RECENT_DAYS} 日に終わったものと、未完了のタスクの依存先・親だけです。
           </p>
           {legend}
         </details>
@@ -184,6 +217,41 @@ export function CompactGantt({ groups, idx, slots, base, order, picker, legend }
             {/* 題名は横に送っても左に残す。行全体が押せるので、細い棒を狙わなくてよい。
                 読み上げと Tab の順が画面と揃うよう、見出しのすぐ後にその行を並べる。 */}
             <div className="gnames">
+              {layout.marks && (
+                <>
+                  <button
+                    type="button"
+                    className="gname-group"
+                    style={{ top: layout.marks.y, height: geometry.groupH }}
+                    aria-expanded={!folded.has(MARKS)}
+                    onClick={() => toggle(MARKS)}
+                  >
+                    <b>
+                      <i aria-hidden="true">{folded.has(MARKS) ? "▶" : "▼"}</i> マイルストーン
+                    </b>
+                    <span>{milestones.length} 件</span>
+                  </button>
+                  {layout.marks.rows.map(({ milestone: m, y, path }) => (
+                    <button
+                      type="button"
+                      key={m.id}
+                      data-id={m.id}
+                      className="gname gmark"
+                      style={{ top: y, height: geometry.rowH }}
+                      onClick={() => onMilestone(m)}
+                    >
+                      <span>
+                        {m.name}{" "}
+                        <small>
+                          {!path && `${m.date} `}
+                          {titleOf(m.initiative)}
+                        </small>
+                      </span>
+                      <span className="sr-only">{m.date}</span>
+                    </button>
+                  ))}
+                </>
+              )}
               {layout.groups.map((g, i) => {
                 const slug = slugOf(groups[i]);
                 const c = counts.get(slug);
@@ -195,13 +263,7 @@ export function CompactGantt({ groups, idx, slots, base, order, picker, legend }
                       className="gname-group"
                       style={{ top: g.y, height: geometry.groupH }}
                       aria-expanded={!folded.has(slug)}
-                      onClick={() =>
-                        setFolded((f) => {
-                          const n = new Set(f);
-                          if (!n.delete(slug)) n.add(slug);
-                          return n;
-                        })
-                      }
+                      onClick={() => toggle(slug)}
                     >
                       <b>
                         <i aria-hidden="true">{folded.has(slug) ? "▶" : "▼"}</i> {g.title}
@@ -257,6 +319,15 @@ export function CompactGantt({ groups, idx, slots, base, order, picker, legend }
                 <line key={r.id} className="rule" x1={0} y1={r.y} x2={width} y2={r.y} />
               ))}
               <line className="today" x1={todayX} y1={0} x2={todayX} y2={height} />
+              {layout.marks?.rows.map((r) => (
+                <g key={r.milestone.id}>
+                  <line className="rule" x1={0} y1={r.y} x2={width} y2={r.y} />
+                  {r.path && <path className="ms" d={r.path} />}
+                  <text className="ms-t" x={r.text.x} y={r.textY} textAnchor={r.text.anchor}>
+                    {r.text.body}
+                  </text>
+                </g>
+              ))}
               {layout.deps.map((d) => (
                 <path
                   key={`${d.from}-${d.to}`}
