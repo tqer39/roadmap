@@ -1150,6 +1150,41 @@ def test_link_refuses_a_partial_read(linear_command):
     assert "一部" in code and linear_command["client"].calls == []
 
 
+def test_unlink_removes_only_the_mark(linear_command):
+    client, run = linear_command["client"], linear_command["run"]
+    run("--link-linear", "--apply")
+    client.tasks["T-1"]["notes"] = f"前のメモ\n{client.tasks['T-1']['notes']}\n後のメモ"
+    before = dict(client.tasks["T-2"])
+    assert run("--unlink-linear", "T-1")[1]["counts"]["written"] == 0
+    code, data = run("--unlink-linear", "T-1", "--apply")
+    assert code == 0 and data["counts"]["written"] == 1
+    assert client.tasks["T-1"]["notes"] == "前のメモ\nLinear から切り離し: ABC-1\n後のメモ"
+    assert client.tasks["T-2"] == before
+    assert "T-1" in run("--unlink-linear", "T-1", "--apply")[0]
+    assert run("--unlink-linear", "all", "--apply")[1]["counts"]["written"] == 1
+    assert all(sync.linear_mark(t) is None for t in client.tasks.values())
+    assert run("--unlink-linear", "all")[1]["counts"]["change"] == 0
+    assert "同時" in run("--unlink-linear", "T-1", "--link-linear")[0]
+
+
+def test_every_write_is_marked_as_sync(command):
+    assert command["run"]("--apply")[0] == 0
+    assert command["client"].sync is True
+
+
+def test_open_handwritten_tasks_are_counted():
+    [added] = plan(source([item()])).adds
+    tasks = [
+        linked_task(),
+        stored(added, "T-1"),
+        manual("T-2", title="手書き"),
+        manual("T-3", title="済んだ手書き", status="done"),
+    ]
+    result = linear_plan([detailed()], tasks, items=[item()])
+    assert result.linear.handwritten == 1
+    assert "手書きの動いているタスク 1 件" in sync.report(result, WITH_LINEAR, False, 0)[1]
+
+
 def test_pick_needs_link_linear(command):
     assert "--link-linear" in command["run"]("--pick", "T-1=ABC-1")[0]
 

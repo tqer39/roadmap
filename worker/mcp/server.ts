@@ -110,7 +110,15 @@ const WRITE_TOOLS: Record<string, { description: string; input: z.ZodRawShape }>
 };
 
 function server(ctx: Ctx): McpServer {
-  const s = new McpServer({ name: "roadmap", version: "0.1.0" });
+  const s = new McpServer(
+    { name: "roadmap", version: "0.1.0" },
+    {
+      instructions:
+        "notes に「同期元: linear:」があるタスクは Linear が正本です。題名・状態・期限と、Issue どうしの依存・親子は、" +
+        "ここでは変えられません（linear_managed）。返された Issue を Linear で変えてください。" +
+        "開始日・見積もり・工程・待ちの理由・引き継ぎは、ここで書きます。",
+    },
+  );
   const model = () => loadModel(ctx.env.DB);
 
   s.registerTool("list_initiatives", { description: "取り組みの一覧と進み具合", inputSchema: z.object({}) }, async () =>

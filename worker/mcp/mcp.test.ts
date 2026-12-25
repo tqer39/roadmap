@@ -325,6 +325,30 @@ describe("MCP サーバー", () => {
     await client.close();
   });
 
+  it("Linear が正本の欄は、直す先の Issue を示して断る", async () => {
+    const link = "https://linear.app/example/issue/ABC-1/title";
+    await env.DB.batch([
+      env.DB.prepare("INSERT OR REPLACE INTO notes VALUES ('T-3', '同期元: linear:id-1\nLinear ABC-1')"),
+      env.DB.prepare("INSERT INTO task_links VALUES ('T-3', 99, ?)").bind(link),
+    ]);
+    const client = await connect(await authorize("owner", true));
+    expect(client.getInstructions()).toContain("linear_managed");
+    const args = { id: "T-3", version: 1 };
+    const res = await client.callTool({
+      name: "set_status",
+      arguments: { op_id: crypto.randomUUID(), ...args, status: "done" },
+    });
+    expect(res.isError).toBe(true);
+    expect(JSON.stringify(res.content)).toContain("linear_managed");
+    expect(JSON.stringify(res.content)).toContain(link);
+    const phase = await client.callTool({
+      name: "set_phase",
+      arguments: { op_id: crypto.randomUUID(), ...args, phase: "実装" },
+    });
+    expect(phase.isError).toBeFalsy();
+    await client.close();
+  });
+
   it("読むだけのトークンでは、読むツールは通り、書くツールは断られて何も変わらない", async () => {
     const client = await connect(await authorize("helper", false));
     expect((await client.callTool({ name: "show_task", arguments: { id: "T-3" } })).isError).toBeFalsy();

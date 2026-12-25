@@ -85,7 +85,7 @@ export async function call(path: string, init: RequestInit = {}) {
 export async function op(
   name: string,
   args: Record<string, unknown>,
-  opts: { op_id?: string; actor?: string } = {},
+  opts: { op_id?: string; actor?: string; sync?: boolean } = {},
 ): Promise<{ status: number; body: Record<string, unknown> & { error?: string; message?: string } }> {
   if (typeof args.id === "string" && args.id.startsWith("T-") && !("version" in args)) {
     const now = await rows<{ version: number }>("SELECT version FROM tasks WHERE id = ?", args.id);
@@ -93,7 +93,11 @@ export async function op(
   }
   const res = await call(`/api/ops/${name}`, {
     method: "POST",
-    headers: { "content-type": "application/json", ...(await bearer(opts.actor)) },
+    headers: {
+      "content-type": "application/json",
+      ...(await bearer(opts.actor)),
+      ...(opts.sync ? { "roadmap-sync": "1" } : {}),
+    },
     body: JSON.stringify({ op_id: opts.op_id ?? crypto.randomUUID(), args }),
   });
   return { status: res.status, body: await res.json() };

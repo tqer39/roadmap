@@ -78,6 +78,9 @@ def api_origin(url: str) -> str:
 
 
 class Client:
+    # 同期からの書き込みの目印。Linear が正本の欄は、これが無いとサーバーが断る（worker/index.ts）。
+    sync = False
+
     def __init__(self, config: dict):
         self.url = api_origin(config.get("api_url", ""))
         parsed = urlsplit(self.url)
@@ -98,6 +101,7 @@ class Client:
                 "User-Agent": "roadmap-cli",
                 "Authorization": f"Bearer {self.token}",
                 "Content-Type": "application/json",
+                **({"Roadmap-Sync": "1"} if self.sync else {}),
             },
         )
         # 応答だけ失った POST も、同じ本文（op_id）で 1 回だけ送り直す。

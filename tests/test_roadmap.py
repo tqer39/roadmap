@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from roadmap import cli, store
+from roadmap import cli, store, sync
 from roadmap.store import Roadmap, find_cycle, validate
 
 
@@ -85,6 +85,7 @@ def fake_api(monkeypatch):
 
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             state["requests"].append((self.path, self.headers.get("Authorization"), body))
+            state["sync"] = self.headers.get("Roadmap-Sync")
             state["user_agents"].append(self.headers.get_all("User-Agent"))
             if self.path.startswith("/api/admin/maintenance/"):
                 mode = {"close": "closed", "open": "open", "release": "closed"}.get(
@@ -171,6 +172,19 @@ def use_api(root, state):
     (root / "roadmap.toml").write_text(f'source = "api"\napi_url = "{state["url"]}"\n')
 
 
+def test_only_sync_marks_its_writes(tmp_path, monkeypatch, fake_api):
+    """Linear が正本の欄を書ける目印は同期だけが付け、ふだんの CLI は付けない。"""
+    root = make_repo(tmp_path, [])
+    use_api(root, fake_api)
+    monkeypatch.setenv("ROADMAP_ROOT", str(root))
+    cli.main(["status", "T-1", "in_progress"])
+    assert fake_api["sync"] is None
+    client = sync.connect({"source": "api", "api_url": fake_api["url"]})
+    version = fake_api["task"]["version"]
+    client.write("set_status", {"id": "T-1", "version": version, "status": "done"})
+    assert fake_api["sync"] == "1"
+
+
 @pytest.mark.parametrize("as_json", [True, False])
 def test_next_uses_selection_response_after_task_changes(
     tmp_path, monkeypatch, capsys, fake_api, as_json
@@ -210,6 +224,7 @@ def test_next_uses_selection_response_after_task_changes(
         (409, "op_aborted", "この操作は中止になりました。新しい op_id でやり直してください"),
         (409, "op_id_reused", "この op_id はほかの操作に使われています"),
         (409, "version_conflict", "版が違います"),
+        (409, "linear_managed", "Linear が正本です: https://linear.app/example/issue/ABC-1"),
         (400, "invalid", "引数が不正です"),
         (503, "maintenance", "保守中です"),
         (503, "write_failed", "書き込めませんでした。新しい op_id でやり直してください"),

@@ -39,11 +39,17 @@ app.use("*", async (c, next) => {
 /** 書き込みはすべて Hub を通す（設計書 4.1）。Hub は 1 つだけ。 */
 const hub = (c: C): DurableObjectStub<Hub> => c.env.HUB.get(c.env.HUB.idFromName("hub"));
 
+/** `roadmap sync` が書き込みに付ける見出し（src/roadmap/api.py と揃える）。 */
+const SYNC_HEADER = "roadmap-sync";
+
 /** 操作する主体（認証した情報から決める。自己申告は使わない。設計書 3.3）。 */
 const actor = (c: C) => c.get("principal").actor;
 
 function reply<T>(c: C, out: Outcome<T>) {
-  if (!out.ok) return c.json({ error: out.error, message: out.message }, out.status as 400);
+  if (!out.ok) {
+    const { error, message, url } = out;
+    return c.json({ error, message, ...(url ? { url } : {}) }, out.status as 400);
+  }
   if (out.replayed) c.header("roadmap-replayed", "true");
   return c.json(out.result as object);
 }
@@ -150,7 +156,14 @@ app.post("/api/ops/:op", async (c) => {
   const b = await body(c);
   return reply(
     c,
-    await hub(c).apply({ op: c.req.param("op"), args: b.args, op_id: String(b.op_id ?? ""), actor: who }),
+    await hub(c).apply({
+      op: c.req.param("op"),
+      args: b.args,
+      op_id: String(b.op_id ?? ""),
+      actor: who,
+      // 権限ではなく、うっかり書き換えるのを防ぐための目印。トークンで動く同期だけが付け、画面からは受けない。
+      sync: c.req.header(SYNC_HEADER) === "1" && !c.get("principal").csrf,
+    }),
   );
 });
 
