@@ -761,3 +761,390 @@ def test_invalid_settings_stop(tmp_path, text):
     path.write_text(text)
     with pytest.raises(SystemExit, match="同期の設定"):
         sync.load_settings(path)
+
+
+# --- Linear ---
+
+LINEAR = sync.LinearSettings(True, ["example-linear"], "ABC", {"In Review"}, {"庭": "garden"})
+WITH_LINEAR = replace(SETTINGS, linear=LINEAR)
+
+
+def raw_issue(n=1, kind="unstarted", state="Todo", **over):
+    return {
+        "id": f"issue-{n}",
+        "identifier": f"ABC-{n}",
+        "url": f"https://linear.app/example/issue/ABC-{n}/old-title",
+        "title": f"計画 {n}",
+        "state": {"type": kind, "name": state},
+        "project": None,
+        "dueDate": None,
+        "updatedAt": "2027-01-12T03:00:00.000Z",
+        **over,
+    }
+
+
+def issue(*args, **kwargs):
+    return sync.parse_issue(raw_issue(*args, **kwargs), LINEAR.review_states)
+
+
+def linear_page(*rows, meta=None, **over):
+    base = {"returned": len(rows), "hasMore": False, "partial": False, "workspaceErrors": []}
+    result = {"issues": list(rows), "truncated": False, "meta": base | (meta or {}), **over}
+    return {"ok": True, "result": result}
+
+
+def linked_task(n=1, tid="T-9", **over):
+    task = manual(tid, title=f"計画 {n}", links=[f"https://linear.app/example/issue/ABC-{n}"])
+    return {**task, "due": None, "notes": sync.linear_notes(issue(n)), **over}
+
+
+def linear_plan(issues, tasks=(), **over):
+    return plan(source(issues=issues, **over), tasks, settings=WITH_LINEAR)
+
+
+@pytest.mark.parametrize(
+    ("kind", "state", "want"),
+    [
+        ("triage", "Triage", "backlog"),
+        ("backlog", "Backlog", "backlog"),
+        ("unstarted", "Todo", "todo"),
+        ("started", "In Progress", "in_progress"),
+        ("started", "In Review", "in_review"),
+        ("completed", "Done", "done"),
+        ("canceled", "Canceled", "canceled"),
+        ("duplicate", "Duplicate", "canceled"),
+    ],
+)
+def test_linear_status_mapping(kind, state, want):
+    assert issue(kind=kind, state=state).status == want
+
+
+def test_new_issue_is_added_once_and_then_followed():
+    [added] = linear_plan([issue(dueDate="2027-02-01", project={"name": "庭"})]).adds
+    assert added["key"] == "linear:issue-1"
+    assert added["args"] == {
+        "title": "計画 1",
+        "initiative": "garden",
+        "status": "todo",
+        "links": ["https://linear.app/example/issue/ABC-1"],
+        "due": "2027-02-01",
+        "notes": "同期元: linear:issue-1\nLinear ABC-1",
+    }
+    task = stored(added, blocked_reason="人が書いた理由", phase="実装")
+    again = linear_plan([issue(dueDate="2027-02-01", project={"name": "庭"})], [task])
+    assert (again.adds, again.changes, again.unchanged) == ([], [], 1)
+    # 題名が変わると URL の末尾も変わるが、リンクは増えない。待ちの理由と取り組みは保つ。
+    url = "https://linear.app/example/issue/ABC-1/new-title"
+    done = issue(kind="completed", state="Done", title="新しい題名", url=url)
+    [change] = linear_plan([done], [task]).changes
+    assert change["edits"] == {
+        "title": "新しい題名",
+        "status": "done",
+        "completed": sync.local_day(done.updated),
+        "due": None,
+    }
+
+
+def test_missing_issue_is_never_closed():
+    tasks = [linked_task(1, "T-1"), linked_task(2, "T-2", status="in_progress")]
+    for issues in ([], [issue(1)]):
+        result = linear_plan(issues, tasks)
+        assert result.adds == result.changes == [] and result.errors == []
+        assert result.skipped == {
+            "Linear の一覧に無いため今のまま残すタスク": len(tasks) - len(issues)
+        }
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        sync.ReadError("example-linear を実行できません"),
+        {"ok": False, "error": {}},
+        {"ok": True, "result": {"issues": None, "meta": {}}},
+        {"ok": True, "result": {"issues": []}},
+    ],
+)
+def test_unreadable_linear_changes_nothing_but_items_still_sync(monkeypatch, answer):
+    result = read_and_plan(monkeypatch, answer, [linked_task()])
+    assert result.changes == [] and [a["key"] for a in result.adds] == ["item:u1"]
+    assert len(result.errors) == 1
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"truncated": True},
+        {"meta": {"hasMore": True}},
+        {"meta": {"partial": True}},
+        {"meta": {"returned": 2}},
+        {"meta": {"workspaceErrors": [{}]}},
+    ],
+)
+def test_truncated_linear_updates_only_what_was_read(monkeypatch, over):
+    tasks = [linked_task(1, "T-1"), linked_task(2, "T-2")]
+    page = linear_page(raw_issue(1, title="新しい題名"), **over)
+    result = read_and_plan(monkeypatch, page, tasks)
+    assert [(c["task"]["id"], c["edits"]) for c in result.changes] == [
+        ("T-1", {"title": "新しい題名"})
+    ]
+    assert len(result.errors) == 1 and "一部" in result.errors[0]
+
+
+def test_one_unreadable_issue_is_reported_and_its_task_is_kept(monkeypatch):
+    page = linear_page(raw_issue(1, kind="paused"), raw_issue(2, dueDate="まだ"), raw_issue(3))
+    tasks = [linked_task(n, f"T-{n}") for n in (1, 2, 3)]
+    result = read_and_plan(monkeypatch, page, tasks)
+    assert result.changes == [] and len(result.errors) == 2
+
+
+def read_and_plan(monkeypatch, answer, tasks):
+    """Item は 1 件読めて、Linear だけが answer を返すときの計画。"""
+
+    def run_json(command):
+        assert command == [
+            "example-linear",
+            "list-issues",
+            "--team",
+            "ABC",
+            "--include-archived",
+            "--json",
+        ]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(sync, "run_json", run_json)
+    monkeypatch.setattr(sync, "read_items", lambda *args: {"bots": [{"id": "b", "name": "庭係"}]})
+    monkeypatch.setattr(sync, "read_bot", lambda *args: ([item()], []))
+    monkeypatch.setattr(sync, "read_open_prs", lambda owner: [])
+    return plan(sync.read_source(WITH_LINEAR), tasks, settings=WITH_LINEAR)
+
+
+def test_unlinked_task_with_same_title_waits_for_linking():
+    closed = issue(kind="completed", state="Done")
+    assert linear_plan([issue()], [manual(title="計画 1")]).adds == []
+    assert linear_plan([closed], [manual(title="計画 1", status="done")]).adds == []
+    # 終わった記録と同じ題名の動いている Issue は、別の作業。
+    assert len(linear_plan([issue()], [manual(title="計画 1", status="done")]).adds) == 1
+
+
+def test_issue_finished_before_since_is_not_added():
+    old = issue(kind="completed", state="Done", updatedAt="2026-12-01T00:00:00Z")
+    assert linear_plan([old]).adds == []
+
+
+def test_linked_task_still_represents_items_with_the_same_pr():
+    task = linked_task(links=["https://github.com/example-owner/garden/pull/1"])
+    result = plan(source([item(prs=["example-owner/garden#1"])]), [task])
+    assert result.adds == result.changes == [] and len(result.matched) == 1
+
+
+def test_two_tasks_with_the_same_issue_are_reported():
+    tasks = [linked_task(tid="T-1"), linked_task(tid="T-2")]
+    result = linear_plan([issue()], tasks)
+    assert result.changes == [] and len(result.errors) == 1
+
+
+# --- Linear を使わない設定で今までと同じ動き ---
+
+
+@pytest.mark.parametrize("linear", [None, replace(LINEAR, enabled=False)])
+def test_without_linear_nothing_is_read_and_plan_is_the_same(monkeypatch, linear):
+    monkeypatch.setattr(sync, "run_json", lambda command: pytest.fail("Linear を読んだ"))
+    monkeypatch.setattr(sync, "read_items", lambda *args: {"bots": []})
+    monkeypatch.setattr(sync, "read_open_prs", lambda owner: [pr(2)])
+    settings = replace(SETTINGS, linear=linear)
+    src = sync.read_source(settings)
+    assert src == source(prs=[pr(2)])
+    src.items = [item(prs=["example-owner/garden#1"]), item("u2", 2)]
+    # 印の付いたタスクも、同じ題名の手書きのタスクも、足す・変えるの対象にしない。
+    tasks = [linked_task(tid="T-8", title="作業 u2"), manual(title="計画 1")]
+    result = plan(src, tasks, settings=settings)
+    data, text, ok = sync.report(result, settings, False, 0)
+    assert ok and data == {
+        "applied": False,
+        "ok": True,
+        "counts": {
+            "add": 2,
+            "change": 0,
+            "unclassified": 0,
+            "unchanged": 0,
+            "manual": 1,
+            "written": 0,
+        },
+        "skipped": {},
+        "manual": [{"id": "T-8", "status": "todo", "title": "作業 u2", "source": "in_progress"}],
+        "add": [
+            {
+                "key": "item:u1",
+                "args": {
+                    "title": "作業 u1",
+                    "initiative": "garden",
+                    "status": "in_progress",
+                    "links": ["https://github.com/example-owner/garden/pull/1"],
+                    "notes": "同期元: item:u1\nItem #1（庭係）",
+                },
+            },
+            {
+                "key": "github-pr:PR_2",
+                "args": {
+                    "title": "変更 2",
+                    "initiative": "garden",
+                    "status": "in_review",
+                    "links": ["https://github.com/example-owner/garden/pull/2"],
+                    "notes": "同期元: github-pr:PR_2\nGitHub PR example-owner/garden#2",
+                },
+            },
+        ],
+        "change": [],
+        "errors": [],
+    }
+    assert text.splitlines() == [
+        "+ garden               in_progress 作業 u1",
+        "+ garden               in_review   変更 2",
+        "= T-8    手書き todo / 同期元 in_progress: 作業 u2",
+        "追加 2 件（うち未分類 0 件）、変更 0 件、変更なし 0 件、手書きのタスクがあり写さない 1 件",
+        "dry-run です。書き込むには --apply を付けます",
+    ]
+
+
+# --- 印付け ---
+
+
+def link_plan(issues, tasks, **picks):
+    return sync.make_link_plan(issues, tasks, {k.replace("_", "-"): v for k, v in picks.items()})
+
+
+def test_link_marks_only_one_to_one_titles():
+    tasks = [
+        manual("T-1", title="計画  1") | {"notes": "前からのメモ"},
+        manual("T-2", title="計画 2"),
+        manual("T-3", title="計画 2"),
+        manual("T-4", title="計画 3"),
+        manual("T-5", title="計画 5", status="done"),
+        stored({"args": {"title": "計画 6", "notes": "同期元: item:u1"}}, "T-6", status="todo"),
+    ]
+    # 計画 3 は Issue が 2 件、計画 5 は動いている Issue と終わった記録、計画 6 は Item のタスク。
+    issues = [issue(1), issue(2), issue(3), issue(4, title="計画 3"), issue(5), issue(6)]
+    result = link_plan(issues, tasks)
+    [change] = result.plan.changes
+    assert change["task"]["id"] == "T-1"
+    assert change["edits"] == {
+        "notes": "前からのメモ\n同期元: linear:issue-1\nLinear ABC-1",
+    }
+    assert [(x["issue"], x["tasks"]) for x in result.undecided] == [
+        ("ABC-2", ["T-2", "T-3"]),
+        ("ABC-3", ["T-4"]),
+        ("ABC-4", ["T-4"]),
+        ("ABC-5", ["T-5"]),
+    ]
+    assert result.unmatched == 1
+
+
+def test_pick_decides_and_leftover_is_not_chosen_automatically():
+    tasks = [manual("T-1", title="計画 1"), manual("T-2", title="計画 1")]
+    issues = [issue(1), issue(2, title="計画 1")]
+    result = link_plan(issues, tasks, T_2="ABC-1")
+    assert [(x["id"], x["issue"]) for x in result.links] == [("T-2", "ABC-1")]
+    assert [x["tasks"] for x in result.undecided] == [["T-1"]]
+    after = [tasks[0], tasks[1] | result.plan.changes[0]["edits"]]
+    again = link_plan(issues, after)
+    assert again.links == [] and again.already == 1 and len(again.undecided) == 1
+
+
+def test_bad_picks_stop():
+    task = linked_task()
+    with pytest.raises(SystemExit, match="もう同期元"):
+        link_plan([issue(1), issue(2)], [task], T_9="ABC-2")
+    with pytest.raises(SystemExit, match="ありません"):
+        link_plan([issue(1)], [manual()], T_9="ABC-7")
+    for values in (["T-1"], ["=ABC-1"], ["T-1=ABC-1", "T-1=ABC-2"], ["T-1=ABC-1", "T-2=ABC-1"]):
+        with pytest.raises(SystemExit, match="--pick"):
+            sync.parse_picks(values)
+
+
+@pytest.fixture
+def linear_command(command, tmp_path, monkeypatch):
+    path = tmp_path / "sync.toml"
+    path.write_text(path.read_text() + '\n[linear]\ncommand = ["example-linear"]\nteam = "ABC"\n')
+    command["answer"] = linear_page(raw_issue(1, dueDate="2027-02-01"), raw_issue(2))
+    monkeypatch.setattr(sync, "run_json", lambda _: command["answer"])
+    for n in (1, 2):
+        command["client"].tasks[f"T-{n}"] = manual(f"T-{n}", title=f"計画 {n}") | {"due": None}
+    return command
+
+
+def test_link_is_dry_run_by_default_and_second_apply_changes_nothing(linear_command):
+    client, run = linear_command["client"], linear_command["run"]
+    code, data = run("--link-linear")
+    assert code == 0 and data["applied"] is False and data["counts"]["link"] == 2
+    assert data["link"][0]["differs"] == {"due": [None, "2027-02-01"]}
+    assert client.calls == []
+    code, data = run("--link-linear", "--apply")
+    assert code == 0 and data["counts"]["written"] == 2
+    assert [op for op, _ in client.calls] == ["edit_task", "edit_task"]
+    code, data = run("--link-linear", "--apply")
+    assert code == 0 and (data["counts"]["link"], data["counts"]["already"]) == (0, 2)
+    assert len(client.calls) == 2
+
+
+def test_link_refuses_a_partial_read(linear_command):
+    linear_command["answer"]["result"]["truncated"] = True
+    code, _ = linear_command["run"]("--link-linear", "--apply")
+    assert "一部" in code and linear_command["client"].calls == []
+
+
+def test_pick_needs_link_linear(command):
+    assert "--link-linear" in command["run"]("--pick", "T-1=ABC-1")[0]
+
+
+def test_link_needs_linear_settings(command):
+    assert "[linear]" in command["run"]("--link-linear")[0]
+
+
+def test_due_is_set_and_cleared(command, tmp_path):
+    path = tmp_path / "sync.toml"
+    path.write_text(
+        path.read_text() + '\n[linear]\nenabled = true\ncommand = ["x"]\nteam = "ABC"\n'
+    )
+    client = command["client"]
+    client.tasks["T-1"] = linked_task(tid="T-1")
+    command["source"] = source(issues=[issue(dueDate="2027-02-01")])
+    assert command["run"]("--apply")[1]["counts"]["written"] == 1
+    command["source"] = source(issues=[issue()])
+    assert command["run"]("--apply")[1]["counts"]["written"] == 1
+    assert [args for op, args in client.calls if op == "schedule"] == [
+        {"id": "T-1", "version": 1, "due": "2027-02-01"},
+        {"id": "T-1", "version": 2, "clear": ["due"]},
+    ]
+
+
+BASE = 'item_command = ["x"]\nowners = ["a"]\nsince = 2027-01-01\n[linear]\n'
+
+
+def test_linear_is_disabled_unless_enabled(tmp_path):
+    path = tmp_path / "sync.toml"
+    path.write_text(BASE + 'command = ["x"]\nteam = "ABC"')
+    linear = sync.load_settings(path).linear
+    assert linear and not linear.enabled and linear.review_states == {"In Review"}
+    assert sync.load_settings(Path("sample/sync.example.toml")).linear is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        'command = ["x"]',
+        'command = []\nteam = "ABC"',
+        'command = ["x"]\nteam = ""',
+        'command = ["x"]\nteam = "ABC"\nenabled = "yes"',
+        'command = ["x"]\nteam = "ABC"\nreview_states = "In Review"',
+        'command = ["x"]\nteam = "ABC"\nunknown = 1',
+        'command = ["x"]\nteam = "ABC"\n[linear.projects]\n"庭" = "Garden!"',
+    ],
+)
+def test_invalid_linear_settings_stop(tmp_path, text):
+    path = tmp_path / "sync.toml"
+    path.write_text(BASE + text)
+    with pytest.raises(SystemExit, match="同期の設定"):
+        sync.load_settings(path)

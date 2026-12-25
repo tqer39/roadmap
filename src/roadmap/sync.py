@@ -1,6 +1,6 @@
-"""作業の Item と GitHub の PR を roadmap へ写す（一方向）。
+"""作業の Item と GitHub の PR、任意で Linear の Issue を roadmap へ写す（一方向）。
 
-Item を管理するツールの CLI と GitHub は読むだけ。対応の印はタスクの notes に書く。notes を変えるのは同期だけなので、
+Item を管理するツールの CLI・GitHub・Linear は読むだけ。対応の印はタスクの notes に書く。notes を変えるのは同期だけなので、
 手元に対応表を持たなくても、どの端末からでも同じタスクを見つけられる。
 一度決めた対応は印だけで決まり、後からリンクが増減しても変わらない。
 """
@@ -29,6 +29,9 @@ MERGED_RE = re.compile(r"^統合先: item:\S+$", re.MULTILINE)
 PR_LINE_RE = re.compile(r"^GitHub PR (\S+#\d+)$", re.MULTILINE)
 PR_URL_RE = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)(?:[/?#]|$)")
 PR_REF_RE = re.compile(r"[\w.-]+/[\w.-]+#\d+")
+# Linear の印は MARK_RE に入れない。Item と PR の同期からは、手書きのタスクと同じに見える。
+LINEAR_RE = re.compile(r"^同期元: linear:(\S+)$", re.MULTILINE)
+LINEAR_URL_RE = re.compile(r"https://linear\.app/[^/]+/issue/[^/?#]+")
 # この前置きのある待ちの理由だけを同期が変える。人が書いた理由は残す。
 REASON = "同期: "
 REASON_MAX = 200
@@ -44,6 +47,16 @@ ITEM_STATUS = {
     "needs_you": "in_progress",
     "done": "done",
     "canceled": "canceled",
+}
+# 状態の名前は利用者が変えられるので、種類で対応させる。started の中のレビュー中だけは設定の名前で決める。
+LINEAR_STATUS = {
+    "triage": "backlog",
+    "backlog": "backlog",
+    "unstarted": "todo",
+    "started": "in_progress",
+    "completed": "done",
+    "canceled": "canceled",
+    "duplicate": "canceled",
 }
 OPEN_PRS = """query($login:String!,$cursor:String){repositoryOwner(login:$login){
 repositories(first:50,after:$cursor,ownerAffiliations:OWNER){pageInfo{hasNextPage endCursor}
@@ -66,6 +79,15 @@ class ReadError(Exception):
 
 
 @dataclass
+class LinearSettings:
+    enabled: bool
+    command: list[str]
+    team: str
+    review_states: set[str]
+    projects: dict[str, str]  # Linear のプロジェクト名 → 取り組み
+
+
+@dataclass
 class Settings:
     item_command: list[str]
     owners: list[str]
@@ -75,9 +97,38 @@ class Settings:
     exclude_bots: set[str]
     exclude_repos: set[str]
     routes: list[dict]
+    linear: LinearSettings | None = None
 
 
 ROUTE_KEYS = ("repos", "bots", "chats", "titles")
+
+
+def load_linear(raw: object) -> LinearSettings:
+    if not isinstance(raw, dict):
+        raise SystemExit("同期の設定: [linear] の形が違います")
+    if extra := raw.keys() - {"enabled", "command", "team", "review_states", "projects"}:
+        raise SystemExit(
+            f"同期の設定: [linear] に知らない項目があります: {', '.join(sorted(extra))}"
+        )
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise SystemExit("同期の設定: linear.enabled は true か false にしてください")
+    command = raw.get("command")
+    review = raw.get("review_states", ["In Review"])
+    for key, value in (("command", command), ("review_states", review)):
+        if not isinstance(value, list) or not all(isinstance(x, str) and x for x in value):
+            raise SystemExit(f"同期の設定: linear.{key} は空でない文字列の配列にしてください")
+    if not command:
+        raise SystemExit("同期の設定: linear.command に Linear を読むコマンドを指定してください")
+    team = raw.get("team")
+    if not isinstance(team, str) or not team:
+        raise SystemExit("同期の設定: linear.team にチームのキーを指定してください")
+    projects = raw.get("projects", {})
+    if not isinstance(projects, dict) or not all(
+        isinstance(slug, str) and SLUG_RE.match(slug) for slug in projects.values()
+    ):
+        raise SystemExit("同期の設定: [linear.projects] の値は取り組みの ID にしてください")
+    return LinearSettings(enabled, command, team, set(review), projects)
 
 
 def load_settings(path: Path) -> Settings:
@@ -103,6 +154,7 @@ def load_settings(path: Path) -> Settings:
         "exclude_bots",
         "exclude_repos",
         "routes",
+        "linear",
     }
     known.add("completed_since")
     if extra := raw.keys() - known:
@@ -148,6 +200,7 @@ def load_settings(path: Path) -> Settings:
         exclude_bots=set(strings(raw, "exclude_bots")),
         exclude_repos={x.lower() for x in strings(raw, "exclude_repos")},
         routes=parsed,
+        linear=load_linear(raw["linear"]) if "linear" in raw else None,
     )
 
 
@@ -183,6 +236,18 @@ class Item:
 
 
 @dataclass
+class Issue:
+    id: str
+    key: str  # ABC-12
+    url: str
+    title: str
+    status: str
+    due: str | None
+    project: str | None
+    updated: float
+
+
+@dataclass
 class Source:
     items: list[Item] = field(default_factory=list)
     open_prs: dict[str, Pr] = field(default_factory=dict)
@@ -190,6 +255,7 @@ class Source:
     items_ok: bool = True
     prs_ok: bool = True
     errors: list[str] = field(default_factory=list)
+    issues: list[Issue] = field(default_factory=list)
 
 
 def run_json(command: list[str]) -> dict:
@@ -292,6 +358,62 @@ def read_bot(command: list[str], bot_id: str) -> tuple[list[Item], list[str]]:
         except (AttributeError, KeyError, TypeError, ValueError) as e:
             errors.append(f"Item #{row.get('number')} を読めません（{type(e).__name__}: {e}）")
     return items, errors
+
+
+def parse_issue(raw: dict, review_states: set[str]) -> Issue:
+    state = raw["state"]
+    if state["type"] not in LINEAR_STATUS:
+        raise ValueError(f"知らない状態の種類です: {state['type']}")
+    status = LINEAR_STATUS[state["type"]]
+    if status == "in_progress" and state["name"] in review_states:
+        status = "in_review"
+    title = " ".join(raw["title"].split())
+    # URL の末尾は題名から作られるので落とす。残すと、題名を変えるたびにリンクが増える。
+    url = LINEAR_URL_RE.match(raw["url"])
+    if not re.fullmatch(r"\S+", raw["id"]) or not raw["identifier"] or not title or not url:
+        raise ValueError("ID・番号・題名・URL のどれかが違います")
+    due = raw["dueDate"]
+    return Issue(
+        id=raw["id"],
+        key=raw["identifier"],
+        url=url[0],
+        title=title,
+        status=status,
+        due=date.fromisoformat(due).isoformat() if due is not None else None,
+        project=raw["project"]["name"] if raw["project"] else None,
+        updated=datetime.fromisoformat(raw["updatedAt"]).timestamp(),
+    )
+
+
+def read_linear(settings: LinearSettings) -> tuple[list[Issue], list[str]]:
+    """保管分も含む Issue と、読めなかったものの説明。説明があれば、全部は読めていない。"""
+    # 件数を指定しなければ全件が返る。
+    args = ["list-issues", "--team", settings.team, "--include-archived", "--json"]
+    data = run_json([*settings.command, *args])
+    result = data.get("result")
+    if data.get("ok") is not True or not isinstance(result, dict):
+        raise ReadError("Linear の Issue を読めません")
+    rows, meta = result.get("issues"), result.get("meta")
+    if not isinstance(rows, list) or not isinstance(meta, dict):
+        raise ReadError("Linear の Issue の一覧の形が違います")
+    errors = []
+    if (
+        result.get("truncated") is not False
+        or meta.get("hasMore") is not False
+        or meta.get("partial") is not False
+        or meta.get("workspaceErrors")
+        or meta.get("returned") != len(rows)
+    ):
+        errors.append(f"Linear の Issue を一部（{len(rows)} 件）しか読めませんでした")
+    issues: dict[str, Issue] = {}
+    for n, row in enumerate(rows, 1):
+        try:
+            issue = parse_issue(row, settings.review_states)
+            issues[issue.id] = issue
+        except (AttributeError, KeyError, TypeError, ValueError) as e:
+            key = row.get("identifier") if isinstance(row, dict) else None
+            errors.append(f"Linear の {key or f'{n} 件目'} を読めません（{type(e).__name__}: {e}）")
+    return list(issues.values()), errors
 
 
 def graphql(query: str, *variables: str, partial: bool = False) -> dict:
@@ -413,6 +535,12 @@ def read_source(settings: Settings) -> Source:
     except ReadError as e:
         src.prs_ok = False
         src.errors.append(str(e))
+    if settings.linear and settings.linear.enabled:
+        try:
+            src.issues, errors = read_linear(settings.linear)
+            src.errors += errors
+        except ReadError as e:
+            src.errors.append(str(e))
     return src
 
 
@@ -440,6 +568,19 @@ def mark(task: dict) -> tuple[str, str] | None:
     """タスクの同期元。Item が引き継いだタスクには両方の印があり、Item を優先する。"""
     found = marks(task)
     return next((m for m in found if m[0] == "item"), found[0] if found else None)
+
+
+def linear_mark(task: dict) -> str | None:
+    found = LINEAR_RE.search(task.get("notes") or "")
+    return found[1] if found else None
+
+
+def linear_notes(issue: Issue) -> str:
+    return f"同期元: linear:{issue.id}\nLinear {issue.key}"
+
+
+def title_key(title: str) -> str:
+    return " ".join(title.split())
 
 
 def local_day(at: float) -> str:
@@ -539,6 +680,8 @@ def make_plan(
             and want["blocked_reason"] != (current or None)
         ):
             edits["blocked_reason"] = want["blocked_reason"]
+        if "due" in want and want["due"] != task.get("due"):
+            edits["due"] = want["due"]
         if edits:
             plan.changes.append({"task": task, "edits": edits})
         else:
@@ -563,6 +706,50 @@ def make_plan(
                 {"id": first["id"], "status": first["status"], "title": title, "source": status}
             )
         return bool(same)
+
+    if settings.linear and settings.linear.enabled:
+        issue_tasks: dict[str, dict] = {}
+        waiting: dict[str, list[dict]] = {}  # 題名 → まだ印のない手書きのタスク
+        for task in sorted(tasks, key=number):
+            if issue_id := linear_mark(task):
+                if issue_id in issue_tasks:
+                    first = issue_tasks[issue_id]["id"]
+                    plan.errors.append(f"{task['id']} は {first} と同じ同期元を持っています")
+                else:
+                    issue_tasks[issue_id] = task
+            elif mark(task) is None:
+                waiting.setdefault(title_key(task["title"]), []).append(task)
+        for issue in src.issues:
+            task = issue_tasks.pop(issue.id, None)
+            closed = issue.status in CLOSED
+            want = {
+                "title": issue.title,
+                "initiative": settings.linear.projects.get(
+                    issue.project or "", settings.unclassified
+                ),
+                "status": issue.status,
+                # 待ちの理由は Linear に無いので、roadmap の値を保つ。
+                "blocked_reason": task.get("blocked_reason") if task else None,
+                "links": [issue.url],
+                "due": issue.due,
+            }
+            if task:
+                change(task, want, issue.updated)
+                continue
+            # 終わった手書きのタスクと同じ題名の動いている Issue は、別の作業として足す。
+            if any(closed or t["status"] not in CLOSED for t in waiting.get(issue.title, [])):
+                plan.skip(
+                    "同じ題名の手書きのタスクがある Linear の Issue（--link-linear で対応付ける）"
+                )
+            elif closed and date.fromtimestamp(issue.updated) < settings.since:
+                plan.skip("since より前に終わった Linear の Issue")
+            elif closed and issue.updated < (settings.completed_since or 0):
+                plan.skip("completed_since より前に終わった Linear の Issue")
+            else:
+                add(f"linear:{issue.id}", f"Linear {issue.key}", want, issue.updated)
+        # 削除か読み取りの失敗かを区別できないので、完了や中止にはしない。
+        for _ in issue_tasks:
+            plan.skip("Linear の一覧に無いため今のまま残すタスク")
 
     linked: dict[str, Item] = {}
     for item in sorted(src.items, key=lambda x: x.number):
@@ -687,6 +874,89 @@ def make_plan(
     return plan
 
 
+# --- Linear との対応付け ---
+
+
+@dataclass
+class LinkPlan:
+    plan: Plan = field(default_factory=Plan)
+    links: list[dict] = field(default_factory=list)
+    undecided: list[dict] = field(default_factory=list)
+    already: int = 0
+    unmatched: int = 0
+
+
+def parse_picks(values: list[str]) -> dict[str, str]:
+    picks = {}
+    for value in values:
+        task_id, sep, key = value.partition("=")
+        if not sep or not task_id or not key:
+            raise SystemExit("--pick は T-12=ABC-3 の形にしてください")
+        if task_id in picks or key in picks.values():
+            raise SystemExit("--pick に同じタスクか Issue が 2 回あります")
+        picks[task_id] = key
+    return picks
+
+
+def make_link_plan(issues: list[Issue], tasks: list[dict], picks: dict[str, str]) -> LinkPlan:
+    """印のない手書きのタスクを、題名が 1 対 1 で合う Issue に結ぶ。迷うものは選ばずに示す。"""
+    out = LinkPlan()
+    by_key = {issue.key: issue for issue in issues}
+    by_id = {task["id"]: task for task in tasks}
+    taken = {m for task in tasks if (m := linear_mark(task))}
+    # 印の付いたものも候補に数える。残りが 1 つになっただけで、自動で結ばないため。
+    hand: dict[str, list[dict]] = {}
+    for task in sorted(tasks, key=number):
+        if mark(task) is None:
+            hand.setdefault(title_key(task["title"]), []).append(task)
+    titles: dict[str, int] = {}
+    for issue in issues:
+        titles[issue.title] = titles.get(issue.title, 0) + 1
+
+    def link(task: dict, issue: Issue) -> None:
+        notes = "\n".join(x for x in (task.get("notes"), linear_notes(issue)) if x)
+        out.plan.changes.append({"task": task, "edits": {"notes": notes}})
+        differs = {
+            key: [task.get(key), value]
+            for key, value in (("status", issue.status), ("due", issue.due))
+            if task.get(key) != value
+        }
+        out.links.append(
+            {"id": task["id"], "issue": issue.key, "title": issue.title, "differs": differs}
+        )
+
+    chosen = set()
+    for task_id, key in picks.items():
+        task, issue = by_id.get(task_id), by_key.get(key)
+        if task is None or issue is None:
+            raise SystemExit(f"--pick {task_id}={key}: タスクか Issue がありません")
+        if mark(task) or linear_mark(task) or issue.id in taken:
+            raise SystemExit(f"--pick {task_id}={key}: もう同期元が決まっています")
+        link(task, issue)
+        chosen |= {task_id, issue.id}
+    for issue in issues:
+        if issue.id in taken:
+            out.already += 1
+        if issue.id in taken or issue.id in chosen:
+            continue
+        same = hand.get(issue.title, [])
+        free = [t for t in same if not linear_mark(t) and t["id"] not in chosen]
+        if not free:
+            out.unmatched += 1
+        elif (
+            len(same) == 1
+            and titles[issue.title] == 1
+            # 終わった記録を、同じ題名の新しい作業で開き直さない。
+            and (issue.status in CLOSED or free[0]["status"] not in CLOSED)
+        ):
+            link(free[0], issue)
+        else:
+            out.undecided.append(
+                {"issue": issue.key, "title": issue.title, "tasks": [t["id"] for t in free]}
+            )
+    return out
+
+
 # --- 書き込み ---
 
 
@@ -723,6 +993,8 @@ def change_task(client, task: dict, edits: dict) -> None:
             write("block", reason=edits["blocked_reason"])
         else:
             write("unblock")
+    if "due" in edits:
+        write("schedule", **({"due": edits["due"]} if edits["due"] else {"clear": ["due"]}))
 
 
 def apply_plan(client, settings: Settings, plan: Plan, known: set[str]) -> int:
@@ -770,6 +1042,18 @@ def add_parser(sub, common) -> None:
         parents=[common],
     )
     sp.add_argument("--apply", action="store_true", help="一覧のとおりに roadmap へ書き込む")
+    sp.add_argument(
+        "--link-linear",
+        action="store_true",
+        help="同期の代わりに、手書きのタスクへ同じ題名の Linear の Issue の印を付ける",
+    )
+    sp.add_argument(
+        "--pick",
+        action="append",
+        default=[],
+        metavar="T-12=ABC-3",
+        help="--link-linear で自動では決まらない組を指定する（何度でも）",
+    )
     sp.add_argument("--config", help=f"同期の設定（既定: {DEFAULT_CONFIG}）")
 
 
@@ -787,28 +1071,99 @@ def single_run():
 
 
 def run(root: Path, args) -> tuple[dict, str, bool]:
+    if args.pick and not args.link_linear:
+        raise SystemExit("--pick は --link-linear と一緒に使ってください")
+    picks = parse_picks(args.pick)
     settings = load_settings(Path(os.path.expanduser(args.config or DEFAULT_CONFIG)))
+
+    def work(apply: bool) -> tuple[dict, str, bool]:
+        if args.link_linear:
+            return execute_link(root, settings, picks, apply=apply)
+        return execute(root, settings, apply=apply)
+
     if args.apply:
         with single_run():
-            return execute(root, settings, apply=True)
-    return execute(root, settings, apply=False)
+            return work(True)
+    return work(False)
+
+
+def connect(config: dict):
+    from .api import Client
+
+    if config["source"] != "api":
+        raise SystemExit('同期は source = "api" で使ってください')
+    return Client(config)
+
+
+def execute_link(
+    root: Path, settings: Settings, picks: dict[str, str], *, apply: bool
+) -> tuple[dict, str, bool]:
+    if settings.linear is None:
+        raise SystemExit("同期の設定に [linear] がありません")
+    try:
+        issues, errors = read_linear(settings.linear)
+    except ReadError as e:
+        raise SystemExit(str(e)) from e
+    if errors:
+        # 読めなかった Issue が同じ題名の候補かもしれないので、一部だけでは決めない。
+        raise SystemExit("\n".join([*errors, "全部を読めるまで対応付けません"]))
+
+    def planned(client) -> LinkPlan:
+        return make_link_plan(issues, client.request("/api/tasks?all=true"), picks)
+
+    if not apply:
+        return report_link(planned(connect(configuration(root))), False, 0)
+    with write_lock(root) as config:
+        client = connect(config)
+        link = planned(client)
+        return report_link(link, True, apply_plan(client, settings, link.plan, set()))
+
+
+def report_link(link: LinkPlan, apply: bool, written: int) -> tuple[dict, str, bool]:
+    errors = link.plan.errors
+    data = {
+        "applied": apply,
+        "ok": not errors,
+        "counts": {
+            "link": len(link.links),
+            "undecided": len(link.undecided),
+            "already": link.already,
+            "unmatched": link.unmatched,
+            "written": written,
+        },
+        "link": link.links,
+        "undecided": link.undecided,
+        "errors": errors,
+    }
+    lines = []
+    for x in link.links:
+        lines.append(f"~ {x['id']:<6} {x['issue']:<9} {x['title']}")
+        for key, (old, new) in x["differs"].items():
+            lines.append(f"    {key} が違います: {old or '（なし）'} / Linear {new or '（なし）'}")
+    for x in link.undecided:
+        lines.append(f"? {x['issue']:<9} {x['title']}（候補 {' '.join(x['tasks'])}）")
+    lines += [f"! {e}" for e in errors]
+    lines.append(
+        f"印を付ける {len(link.links)} 件、決められない {len(link.undecided)} 件、"
+        f"印あり {link.already} 件、手書きのタスクなし {link.unmatched} 件"
+    )
+    lines.append(
+        f"書き込み済み {written} 件" if apply else "dry-run です。書き込むには --apply を付けます"
+    )
+    return data, "\n".join(lines), not errors
 
 
 def execute(root: Path, settings: Settings, *, apply: bool) -> tuple[dict, str, bool]:
-    from .api import Client
-
-    def connect(config: dict) -> Client:
-        if config["source"] != "api":
-            raise SystemExit('同期は source = "api" で使ってください')
-        return Client(config)
-
     def planned(client) -> Plan:
         tasks = client.request("/api/tasks?all=true")
         return make_plan(settings, src, tasks, datetime.now().timestamp())
 
     client = connect(configuration(root))
     known = {x["id"] for x in client.request("/api/initiatives")}
-    if missing := {r["initiative"] for r in settings.routes} - known:
+    wanted = {r["initiative"] for r in settings.routes}
+    if settings.linear and settings.linear.enabled:
+        wanted |= set(settings.linear.projects.values())
+    if missing := wanted - known:
         raise SystemExit(f"同期の設定の取り組みがありません: {', '.join(sorted(missing))}")
     src = read_source(settings)
     if not apply:
