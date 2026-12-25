@@ -31,8 +31,11 @@ PR_LINE_RE = re.compile(r"^GitHub PR (\S+#\d+)$", re.MULTILINE)
 PR_URL_RE = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)(?:[/?#]|$)")
 PR_REF_RE = re.compile(r"[\w.-]+/[\w.-]+#\d+")
 # Linear の印は MARK_RE に入れない。Item と PR の同期からは、手書きのタスクと同じに見える。
-LINEAR_RE = re.compile(r"^同期元: linear:(\S+)$", re.MULTILINE)
-LINEAR_KEY_RE = re.compile(r"\n?^Linear \S+$", re.MULTILINE)
+# 番号は印のすぐ次の行だけを読む。人のメモにも「Linear …」で始まる行がありうる。
+# shared/linear.ts の MARK と揃える（改行は LF と CRLF の両方）。
+LINEAR_RE = re.compile(
+    r"^同期元: linear:(\S+)\r?(?:\nLinear ([A-Za-z0-9]+-[0-9]+)\r?)?$", re.MULTILINE
+)
 LINEAR_URL_RE = re.compile(r"https://linear\.app/[^/]+/issue/[^/?#]+")
 # Item か PR だけのタスクを、同じ作業の Issue のタスクへ合流させた印。合流が解けたら消す。
 JOINED_RE = re.compile(r"\n?^合流先: Linear \S+$", re.MULTILINE)
@@ -739,8 +742,8 @@ def linear_notes(issue: Issue) -> str:
 
 
 def linear_key(task: dict) -> str:
-    found = re.search(r"^Linear (\S+)$", task.get("notes") or "", re.MULTILINE)
-    return found[1] if found else task["id"]
+    found = LINEAR_RE.search(task.get("notes") or "")
+    return (found and found[2]) or task["id"]
 
 
 def edge_plan(src: Source, tasks: list[dict], task_of: dict[str, str]) -> tuple[dict, list[str]]:
@@ -980,7 +983,14 @@ def make_plan(
                     issue_tasks[issue_id] = task
             elif mark(task) is None:
                 waiting.setdefault(title_key(task["title"]), []).append(task)
-        info.handwritten = sum(t["status"] not in CLOSED for same in waiting.values() for t in same)
+        # 対応の印を付ける前のタスク（同じ題名の Issue がある）は、「Linear に無い」に数えない。
+        unlinked = {issue.title for issue in src.issues if issue.id not in issue_tasks}
+        info.handwritten = sum(
+            t["status"] not in CLOSED
+            for title, same in waiting.items()
+            if title not in unlinked
+            for t in same
+        )
         by_id = {issue.id: issue for issue in src.issues}
         for issue_id, task in issue_tasks.items():
             issue = by_id.get(issue_id)
@@ -1579,7 +1589,7 @@ def execute_unlink(root: Path, settings: Settings, ids: list[str], *, apply: boo
             task = tasks[tid]
             # notes は空にできないので、どの Issue だったかを残す。
             line = f"Linear から切り離し: {linear_key(task)}"
-            notes = LINEAR_KEY_RE.sub("", LINEAR_RE.sub(line, task["notes"]))
+            notes = LINEAR_RE.sub(line, task["notes"])
             plan.changes.append({"task": task, "edits": {"notes": notes}})
         return plan
 

@@ -1,6 +1,7 @@
 // Linear が正本の欄は、同期だけが書ける。HTTP の入口から確かめる（MCP は mcp.test.ts）。
 import { env, exports } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
+import { linearIssue } from "../../shared/linear";
 import { freshSample, makeSession, op, rows } from "../test/helpers";
 
 const url = (key: string) => `https://linear.app/example/issue/${key}/title`;
@@ -130,6 +131,20 @@ describe("Linear のタスク", () => {
       body: JSON.stringify({ op_id: crypto.randomUUID(), args: { id: ids.a, version: 1, status: "done" } }),
     });
     expect([res.status, ((await res.json()) as { error: string }).error]).toEqual([409, "linear_managed"]);
+  });
+});
+
+// tests/test_sync.py の同じ表と揃える。同期と判定が食い違うと、制限だけが残る。
+describe("印の読み取り", () => {
+  it.each([
+    ["メモ\r\n同期元: linear:x1\r\nLinear ABC-1\r\n後", "ABC-1"],
+    ["Linear XYZ-9\n同期元: linear:x1\nLinear ABC-1", "ABC-1"],
+    ["同期元: linear:x1\nLinear で確認する", null],
+    ["同期元: linear:x1\nメモ\nLinear ABC-1", null],
+    ["同期元: linear:x1 と書いたメモ", undefined],
+  ])("%j", (text, key) => {
+    const issue = linearIssue({ notes: text, links: [url("XYZ-9"), url("ABC-1")] });
+    expect(issue).toEqual(key === undefined ? null : { key, url: key && url(key) });
   });
 });
 
