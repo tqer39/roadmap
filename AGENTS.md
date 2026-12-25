@@ -48,7 +48,7 @@ API にない編集は対応する操作を実装してから行う。
 Issue・PR の URL は対応するタスクへ記録する。依頼で別担当に任せた場合は更新しない。
 
 `notes` に `同期元: ` があるタスクは `mise run repo:sync`（[README](README.md#作業の-item-と-pr-を自動で写す)）が更新する。
-題名・状態は手で変えず、元の Item・GitHub の PR・Linear の Issue を変える（Linear は期限も）。本番への `--apply` は依頼された場合だけ行う。
+題名・状態は手で変えず、元の Item・GitHub の PR・Linear の Issue を変える（Linear は期限と、Issue 同士の依存・親子も）。本番への `--apply` は依頼された場合だけ行う。
 
 - `status`: backlog / todo / in_progress / in_review / done / canceled。
 - `depends_on`: 先に done が必要なタスク。循環・不存在・親子間の依存は禁止。

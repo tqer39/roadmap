@@ -31,12 +31,13 @@ bots = ["本棚係"]
 titles = ["本棚"]
 
 # 任意。Linear の Issue を読む。使うときだけコメントを外す。
-# command の後ろに list-issues --team <team> --include-archived --json を付けて、読むためだけに呼ぶ。
+# command の後ろに list-issues・issue・team list を付けて、読むためだけに呼ぶ。
 # [linear]
 # enabled = false            # true にすると同期で写す。false でも --link-linear は使える
 # command = ["example-tool", "linear"]
 # team = "ABC"
 # review_states = ["In Review"]  # レビュー中（in_review）として扱う状態の名前
+# notice_at = 200            # 保管していない Issue がこの件数を超えたら知らせる。0 なら知らせない
 #
 # [linear.projects]          # Linear のプロジェクト名 → 取り組み。無いものは unclassified に入れる
 # "庭の手入れ" = "garden"

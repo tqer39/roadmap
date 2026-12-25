@@ -13,13 +13,14 @@ import os
 import re
 import subprocess
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
-from .store import CLOSED, SLUG_RE, configuration, write_lock
+from .store import CLOSED, DATE_MAX, DATE_MIN, SLUG_RE, configuration, graph_errors, write_lock
 
 DEFAULT_CONFIG = "~/.config/roadmap/sync.toml"
 LOCK = "~/.local/state/roadmap/sync.lock"
@@ -32,6 +33,16 @@ PR_REF_RE = re.compile(r"[\w.-]+/[\w.-]+#\d+")
 # Linear の印は MARK_RE に入れない。Item と PR の同期からは、手書きのタスクと同じに見える。
 LINEAR_RE = re.compile(r"^同期元: linear:(\S+)$", re.MULTILINE)
 LINEAR_URL_RE = re.compile(r"https://linear\.app/[^/]+/issue/[^/?#]+")
+# Item か PR だけのタスクを、同じ作業の Issue のタスクへ合流させた印。合流が解けたら消す。
+JOINED_RE = re.compile(r"\n?^合流先: Linear \S+$", re.MULTILINE)
+# 終わった Issue も、閉じる直前に付いた PR を見落とさないように、この間は詳しく読む。
+LINEAR_RECENT_SECONDS = 2 * 24 * 60 * 60
+LINEAR_READERS = 6
+# 詳しく読めない Issue があるときに、同じ作業かもしれない Item と PR の追加を待つ長さ。
+LINEAR_HOLD_SECONDS = 24 * 60 * 60
+# Linear が応答しないときに、残り全部の時間切れを待たないための打ち切り。続けて失敗した数で数え、
+# 読めない Issue が少しあるだけでは止めない。
+LINEAR_MAX_FAILURES = 6
 # この前置きのある待ちの理由だけを同期が変える。人が書いた理由は残す。
 REASON = "同期: "
 REASON_MAX = 200
@@ -85,6 +96,7 @@ class LinearSettings:
     team: str
     review_states: set[str]
     projects: dict[str, str]  # Linear のプロジェクト名 → 取り組み
+    notice_at: int = 200  # 保管していない Issue がこの数を超えたら知らせる。0 なら知らせない
 
 
 @dataclass
@@ -106,7 +118,14 @@ ROUTE_KEYS = ("repos", "bots", "chats", "titles")
 def load_linear(raw: object) -> LinearSettings:
     if not isinstance(raw, dict):
         raise SystemExit("同期の設定: [linear] の形が違います")
-    if extra := raw.keys() - {"enabled", "command", "team", "review_states", "projects"}:
+    if extra := raw.keys() - {
+        "enabled",
+        "command",
+        "team",
+        "review_states",
+        "projects",
+        "notice_at",
+    }:
         raise SystemExit(
             f"同期の設定: [linear] に知らない項目があります: {', '.join(sorted(extra))}"
         )
@@ -128,7 +147,10 @@ def load_linear(raw: object) -> LinearSettings:
         isinstance(slug, str) and SLUG_RE.match(slug) for slug in projects.values()
     ):
         raise SystemExit("同期の設定: [linear.projects] の値は取り組みの ID にしてください")
-    return LinearSettings(enabled, command, team, set(review), projects)
+    notice_at = raw.get("notice_at", 200)
+    if type(notice_at) is not int or notice_at < 0:
+        raise SystemExit("同期の設定: linear.notice_at は 0 以上の整数にしてください")
+    return LinearSettings(enabled, command, team, set(review), projects, notice_at)
 
 
 def load_settings(path: Path) -> Settings:
@@ -233,6 +255,7 @@ class Item:
     reason: str | None
     closed: float | None
     prs: dict[str, str]  # 小文字の ref → URL
+    issue_urls: set[str] = field(default_factory=set)  # 付いている Linear の Issue
 
 
 @dataclass
@@ -245,6 +268,11 @@ class Issue:
     due: str | None
     project: str | None
     updated: float
+    # 1 件ずつ読む分。読んでいなければ detailed が False で、依存と親子を変えない。
+    detailed: bool = False
+    blocked_by: set[str] = field(default_factory=set)
+    children: set[str] = field(default_factory=set)
+    prs: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -256,13 +284,17 @@ class Source:
     prs_ok: bool = True
     errors: list[str] = field(default_factory=list)
     issues: list[Issue] = field(default_factory=list)
+    issues_ok: bool = True  # Issue の一覧を全部読めたか
+    unarchived: set[str] | None = None  # 保管していない Issue の ID。読めなければ None
 
 
-def run_json(command: list[str]) -> dict:
+def run_json(command: list[str], timeout: int = 120) -> dict:
     """読み取りの命令を実行する。本文には個人の情報があるので、失敗の文に出力を載せない。"""
     name = " ".join(command[:4])
     try:
-        result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=120)
+        result = subprocess.run(
+            command, capture_output=True, text=True, check=False, timeout=timeout
+        )
     except (OSError, subprocess.TimeoutExpired) as e:
         raise ReadError(f"{name} を実行できません（{type(e).__name__}）") from e
     try:
@@ -283,7 +315,10 @@ def read_items(command: list[str], *args: str) -> dict:
 
 def parse_item(raw: dict) -> Item:
     prs = {}
+    issue_urls = set()
     for link in raw["links"]:
+        if link["kind"] == "url" and (issue := LINEAR_URL_RE.match(link.get("ref") or "")):
+            issue_urls.add(issue[0].lower())
         # PR は Item に直接付くほか、worker の作業（dispatch）にも付く。
         refs = [link["ref"]] if link["kind"] == "pr" else []
         if link.get("pr"):
@@ -324,6 +359,7 @@ def parse_item(raw: dict) -> Item:
         reason=reason,
         closed=closed / 1000 if closed else None,
         prs=prs,
+        issue_urls=issue_urls,
     )
 
 
@@ -385,25 +421,46 @@ def parse_issue(raw: dict, review_states: set[str]) -> Issue:
     )
 
 
-def read_linear(settings: LinearSettings) -> tuple[list[Issue], list[str]]:
-    """保管分も含む Issue と、読めなかったものの説明。説明があれば、全部は読めていない。"""
-    # 件数を指定しなければ全件が返る。
-    args = ["list-issues", "--team", settings.team, "--include-archived", "--json"]
-    data = run_json([*settings.command, *args])
-    result = data.get("result")
-    if data.get("ok") is not True or not isinstance(result, dict):
-        raise ReadError("Linear の Issue を読めません")
+def linear_result(settings: LinearSettings, *args: str, timeout: int = 120) -> dict:
+    data = run_json([*settings.command, *args, "--json"], timeout)
+    if data.get("ok") is not True or not isinstance(data.get("result"), dict):
+        raise ReadError(f"Linear のコマンド（{args[0]}）が失敗しました")
+    return data["result"]
+
+
+def linear_list(settings: LinearSettings, *args: str) -> tuple[list, bool]:
+    """Issue の一覧と、途中で切れていないか。件数を指定しなければ全件が返る。"""
+    result = linear_result(settings, "list-issues", *args)
     rows, meta = result.get("issues"), result.get("meta")
     if not isinstance(rows, list) or not isinstance(meta, dict):
         raise ReadError("Linear の Issue の一覧の形が違います")
+    whole = (
+        result.get("truncated") is False
+        and meta.get("hasMore") is False
+        and meta.get("partial") is False
+        and not meta.get("workspaceErrors")
+        and meta.get("returned") == len(rows)
+    )
+    return rows, whole
+
+
+def check_team(settings: LinearSettings) -> None:
+    """キーを間違えても一覧は空で成功するので、チームがあることを確かめる。"""
+    teams = linear_result(settings, "team", "list").get("teams")
+    if not isinstance(teams, list):
+        raise ReadError("Linear のチームの一覧の形が違います")
+    names = {t.get(key) for t in teams if isinstance(t, dict) for key in ("id", "key", "name")}
+    if settings.team not in names:
+        raise ReadError("Linear に linear.team のチームがありません。キーを確かめてください")
+
+
+def read_linear(settings: LinearSettings) -> tuple[list[Issue], list[str]]:
+    """保管分も含む Issue と、読めなかったものの説明。説明があれば、全部は読めていない。"""
+    rows, whole = linear_list(settings, "--team", settings.team, "--include-archived")
+    if not rows:
+        check_team(settings)
     errors = []
-    if (
-        result.get("truncated") is not False
-        or meta.get("hasMore") is not False
-        or meta.get("partial") is not False
-        or meta.get("workspaceErrors")
-        or meta.get("returned") != len(rows)
-    ):
+    if not whole:
         errors.append(f"Linear の Issue を一部（{len(rows)} 件）しか読めませんでした")
     issues: dict[str, Issue] = {}
     for n, row in enumerate(rows, 1):
@@ -414,6 +471,76 @@ def read_linear(settings: LinearSettings) -> tuple[list[Issue], list[str]]:
             key = row.get("identifier") if isinstance(row, dict) else None
             errors.append(f"Linear の {key or f'{n} 件目'} を読めません（{type(e).__name__}: {e}）")
     return list(issues.values()), errors
+
+
+def read_unarchived(settings: LinearSettings) -> set[str]:
+    # 無料枠はワークスペース全体で数えるので、チームで絞らない。
+    rows, whole = linear_list(settings)
+    if not whole:
+        raise ReadError("保管していない Linear の Issue を一部しか読めませんでした")
+    try:
+        return {row["id"] for row in rows}
+    except (KeyError, TypeError) as e:
+        raise ReadError("Linear の Issue の一覧の形が違います") from e
+
+
+def read_detail(settings: LinearSettings, issue: Issue) -> None:
+    """一覧に無い依存・子・PR を読む。欠けがあれば、消えたものと区別できないので失敗にする。"""
+    sections = ("relations", "children", "attachments")
+    result = linear_result(
+        settings, "issue", issue.key, *(f"--{x}" for x in sections), "--depth", "1", timeout=30
+    )
+    try:
+        meta = result["meta"]
+        if result["issue"]["id"] != issue.id:
+            raise ReadError("別の Issue が返りました")
+        if meta["partial"] or meta["includeErrors"]:
+            raise ReadError("一部しか読めませんでした")
+        for name in sections:
+            part = meta["sections"][name]
+            if part["capReached"] or part["returned"] != len(result[name]):
+                raise ReadError("一部しか読めませんでした")
+        blocked_by = {
+            x["relatedIssue"]["id"]
+            for x in result["relations"]
+            if (x["type"], x["direction"]) == ("blocks", "inbound")
+        }
+        children = {x["id"] for x in result["children"]}
+        prs = [
+            m[0].rstrip("/?#") for x in result["attachments"] if (m := PR_URL_RE.match(x["url"]))
+        ]
+    except (AttributeError, KeyError, TypeError) as e:
+        raise ReadError(f"応答の形が違います（{type(e).__name__}）") from e
+    issue.blocked_by, issue.children, issue.prs = blocked_by, children, prs
+    issue.detailed = True
+
+
+def read_details(settings: LinearSettings, issues: list[Issue], now: float) -> list[str]:
+    """動いているものと、最近変わったものだけを読む。"""
+    targets = [
+        x for x in issues if x.status not in CLOSED or x.updated >= now - LINEAR_RECENT_SECONDS
+    ]
+    errors: list[str] = []
+    unread: list[str] = []
+    streak = 0
+
+    def read(issue: Issue) -> None:
+        nonlocal streak
+        if streak >= LINEAR_MAX_FAILURES:
+            unread.append(issue.key)
+            return
+        try:
+            read_detail(settings, issue)
+            streak = 0
+        except ReadError as e:
+            streak += 1
+            errors.append(f"Linear の {issue.key} の依存と親子を読めません（{e}）")
+
+    with ThreadPoolExecutor(LINEAR_READERS) as pool:
+        list(pool.map(read, targets))
+    if unread:
+        errors.append(f"失敗が続いたので、残り {len(unread)} 件の依存と親子を読みませんでした")
+    return errors
 
 
 def graphql(query: str, *variables: str, partial: bool = False) -> dict:
@@ -536,15 +663,44 @@ def read_source(settings: Settings) -> Source:
         src.prs_ok = False
         src.errors.append(str(e))
     if settings.linear and settings.linear.enabled:
+        src.issues_ok = False
         try:
             src.issues, errors = read_linear(settings.linear)
+            src.issues_ok = not errors
             src.errors += errors
+            src.errors += read_details(settings.linear, src.issues, datetime.now().timestamp())
+            src.unarchived = read_unarchived(settings.linear)
         except ReadError as e:
             src.errors.append(str(e))
     return src
 
 
 # --- 計画（読んだものから、足すものと変えるものを決める。外へは何もしない） ---
+
+
+@dataclass
+class LinearReport:
+    """Linear を使うときだけ出す、書き込み以外の知らせ。題名は入れない。"""
+
+    unarchived: int | None = None
+    over_limit: bool = False
+    joined: int = 0  # Issue のタスクに合流し、別のタスクにしない Item
+    stale: list[dict] = field(default_factory=list)  # Item は終わったのに Issue が開いている
+    open_items: list[dict] = field(default_factory=list)  # Issue は終わったのに Item が動いている
+    notices: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Owner:
+    """Item と PR の合流先になる、Linear の Issue のタスク。"""
+
+    issue: Issue | None  # 今回読めなければ None
+    task: dict | None  # この回に足すものは None
+    key: str
+    url: str
+    closed: bool
+    refs: set[str]  # PR
+    items: list[Item] = field(default_factory=list)
 
 
 @dataclass
@@ -555,6 +711,7 @@ class Plan:
     matched: list[dict] = field(default_factory=list)  # 手書きのタスクがあるので写さないもの
     errors: list[str] = field(default_factory=list)
     unchanged: int = 0
+    linear: LinearReport | None = None
 
     def skip(self, why: str) -> None:
         self.skipped[why] = self.skipped.get(why, 0) + 1
@@ -577,6 +734,89 @@ def linear_mark(task: dict) -> str | None:
 
 def linear_notes(issue: Issue) -> str:
     return f"同期元: linear:{issue.id}\nLinear {issue.key}"
+
+
+def linear_key(task: dict) -> str:
+    found = re.search(r"^Linear (\S+)$", task.get("notes") or "", re.MULTILINE)
+    return found[1] if found else task["id"]
+
+
+def edge_plan(src: Source, tasks: list[dict], task_of: dict[str, str]) -> tuple[dict, list[str]]:
+    """タスク → 変える依存と親。Linear で消えたと確かめられた Issue 同士のものだけを消す。"""
+    notices: list[str] = []
+    now = {t["id"]: {**t, "depends_on": list(t.get("depends_on") or [])} for t in tasks}
+    before = {tid: (t["depends_on"], t.get("parent")) for tid, t in now.items()}
+    issues = {x.id: x for x in src.issues if x.id in task_of}
+    # 保管した Issue は相手側の一覧から消えうるので、無いことを「外した」と扱わない。
+    sure = {task_of[x] for x in issues if src.unarchived and x in src.unarchived}
+    linear = set(task_of.values())
+    parent_of = {
+        task_of[c]: task_of[x.id]
+        for x in issues.values()
+        if x.detailed
+        for c in x.children
+        if c in issues
+    }
+    adds: list[tuple[str, str, str]] = []
+    for issue in issues.values():
+        task = now[task_of[issue.id]]
+        if issue.detailed:
+            want = {task_of[b] for b in issue.blocked_by if b in task_of}
+            adds += [(task["id"], "depends_on", d) for d in sorted(want - set(task["depends_on"]))]
+            if task["id"] in sure:
+                task["depends_on"] = [d for d in task["depends_on"] if d in want or d not in sure]
+        parent, wanted = task.get("parent"), parent_of.get(task["id"])
+        if parent == wanted:
+            continue
+        if wanted and parent and parent not in linear:
+            notices.append(
+                f"{task['id']} は Linear 以外のタスク {parent} の子なので、Linear の親を写しません"
+            )
+            continue
+        read_parent = any(x.detailed and task_of[x.id] == parent for x in issues.values())
+        if wanted or (read_parent and parent in sure and task["id"] in sure):
+            task["parent"] = None
+        if wanted:
+            adds.append((task["id"], "parent", wanted))
+
+    idx = {tid: (t, None) for tid, t in now.items()}
+    refused = []
+    for tid, key, value in adds:
+        task = now[tid]
+        old = task.get(key)
+        task[key] = [*old, value] if key == "depends_on" else value
+        if graph_errors(idx):
+            # サーバーも必ず断る。毎回失敗しないように、書かずに知らせる。
+            task[key] = old
+            if key == "parent":
+                refused.append(tid)
+            name = "依存" if key == "depends_on" else "親"
+            notices.append(f"{tid} の{name} {value} は、循環か親子の間の依存になるので写しません")
+    for tid in refused:
+        # 写せなかった親の代わりに今の親を残す。新しい形と合わなければ、親なしにする。
+        now[tid]["parent"] = before[tid][1]
+        if graph_errors(idx):
+            now[tid]["parent"] = None
+    edits: dict[str, dict] = {}
+    for tid, (deps, parent) in before.items():
+        if now[tid]["depends_on"] != deps:
+            edits.setdefault(tid, {})["depends_on"] = now[tid]["depends_on"]
+        if now[tid].get("parent") != parent:
+            edits.setdefault(tid, {})["parent"] = now[tid]["parent"]
+    return edits, notices
+
+
+def linear_due(issue: Issue, task: dict | None, notices: list[str]) -> str | None:
+    """サーバーが必ず断る期限は写さず、今の値を保つ。"""
+    due, start = issue.due, (task or {}).get("start")
+    if due and not DATE_MIN <= due <= DATE_MAX:
+        why = f"{DATE_MIN}〜{DATE_MAX} の外"
+    elif due and start and due < start:
+        why = f" roadmap の開始日 {start} より前"
+    else:
+        return due
+    notices.append(f"{task['id'] if task else issue.key} の期限 {due} は{why}なので写しません")
+    return (task or {}).get("due")
 
 
 def title_key(title: str) -> str:
@@ -658,6 +898,8 @@ def make_plan(
         edits = {}
         if notes:
             edits["notes"] = f"{task['notes']}\n{notes}"
+        elif owners and JOINED_RE.search(task["notes"] or ""):
+            edits["notes"] = JOINED_RE.sub("", task["notes"])
         if want["title"] != task["title"]:
             edits["title"] = want["title"]
         # 人が選んだ取り組みを戻さないように、未分類からだけ動かす。
@@ -682,6 +924,7 @@ def make_plan(
             edits["blocked_reason"] = want["blocked_reason"]
         if "due" in want and want["due"] != task.get("due"):
             edits["due"] = want["due"]
+        edits |= want.get("edges", {})
         if edits:
             plan.changes.append({"task": task, "edits": edits})
         else:
@@ -707,7 +950,23 @@ def make_plan(
             )
         return bool(same)
 
+    owners: list[Owner] = []
+    # 新しい Issue を読めていない間は、同じ作業かを確かめられない Item と PR を足さない。
+    # 直ったあとに合流しても、中止のタスクが残るため。読めない Issue が続いても、1 日で足す。
+    unsure = False
     if settings.linear and settings.linear.enabled:
+        info = plan.linear = LinearReport()
+        unsure = not src.issues_ok or any(
+            not x.detailed and x.updated >= now - LINEAR_HOLD_SECONDS for x in src.issues
+        )
+        if src.unarchived is not None:
+            info.unarchived = len(src.unarchived)
+            info.over_limit = 0 < settings.linear.notice_at < info.unarchived
+            if info.over_limit:
+                info.notices.append(
+                    f"保管していない Linear の Issue が {info.unarchived} 件あります"
+                    f"（知らせる目安 {settings.linear.notice_at} 件、無料枠 250 件）"
+                )
         issue_tasks: dict[str, dict] = {}
         waiting: dict[str, list[dict]] = {}  # 題名 → まだ印のない手書きのタスク
         for task in sorted(tasks, key=number):
@@ -719,22 +978,20 @@ def make_plan(
                     issue_tasks[issue_id] = task
             elif mark(task) is None:
                 waiting.setdefault(title_key(task["title"]), []).append(task)
+        by_id = {issue.id: issue for issue in src.issues}
+        for issue_id, task in issue_tasks.items():
+            issue = by_id.get(issue_id)
+            if issue is None:
+                # 削除か読み取りの失敗かを区別できないので、完了や中止にはしない。
+                plan.skip("Linear の一覧に無いため今のまま残すタスク")
+            urls = (LINEAR_URL_RE.match(url) for url in task.get("links") or [])
+            url = issue.url if issue else next((m[0] for m in urls if m), "")
+            status = issue.status if issue else task["status"]
+            key = issue.key if issue else linear_key(task)
+            owners.append(Owner(issue, task, key, url.lower(), status in CLOSED, pr_refs(task)))
         for issue in src.issues:
-            task = issue_tasks.pop(issue.id, None)
             closed = issue.status in CLOSED
-            want = {
-                "title": issue.title,
-                "initiative": settings.linear.projects.get(
-                    issue.project or "", settings.unclassified
-                ),
-                "status": issue.status,
-                # 待ちの理由は Linear に無いので、roadmap の値を保つ。
-                "blocked_reason": task.get("blocked_reason") if task else None,
-                "links": [issue.url],
-                "due": issue.due,
-            }
-            if task:
-                change(task, want, issue.updated)
+            if issue.id in issue_tasks:
                 continue
             # 終わった手書きのタスクと同じ題名の動いている Issue は、別の作業として足す。
             if any(closed or t["status"] not in CLOSED for t in waiting.get(issue.title, [])):
@@ -746,10 +1003,67 @@ def make_plan(
             elif closed and issue.updated < (settings.completed_since or 0):
                 plan.skip("completed_since より前に終わった Linear の Issue")
             else:
+                owners.append(Owner(issue, None, issue.key, issue.url.lower(), closed, set()))
+        links: dict[str, list[str]] = {}
+        for owner in owners:
+            urls = [*owner.issue.prs] if owner.issue else []
+            for item in src.items:
+                if owner.url in item.issue_urls:
+                    urls += item.prs.values()
+            unique = {url.lower(): url for url in reversed(urls)}
+            links[owner.key] = list(reversed(unique.values()))
+            owner.refs |= pr_refs({"links": urls})
+        task_of = {issue_id: task["id"] for issue_id, task in issue_tasks.items()}
+        edges, notices = edge_plan(src, tasks, task_of)
+        info.notices += notices
+        for owner in owners:
+            issue, task = owner.issue, owner.task
+            if issue is None:
+                continue
+            want = {
+                "title": issue.title,
+                "initiative": settings.linear.projects.get(
+                    issue.project or "", settings.unclassified
+                ),
+                "status": issue.status,
+                # 待ちの理由は Linear に無いので、roadmap の値を保つ。
+                "blocked_reason": task.get("blocked_reason") if task else None,
+                "links": [issue.url, *links[owner.key]],
+                "due": linear_due(issue, task, info.notices),
+            }
+            if task:
+                change(task, want | {"edges": edges.get(task["id"], {})}, issue.updated)
+            else:
+                # 依存と親は、相手のタスクが揃う次の回に付ける。
                 add(f"linear:{issue.id}", f"Linear {issue.key}", want, issue.updated)
-        # 削除か読み取りの失敗かを区別できないので、完了や中止にはしない。
-        for _ in issue_tasks:
-            plan.skip("Linear の一覧に無いため今のまま残すタスク")
+
+    def owner_of(refs: set[str], urls: set[str] = frozenset()) -> Owner | None:
+        """Item か PR と同じ作業の Issue。終わった Issue には、そこに無い PR を持つ作業を入れない。"""
+        named = (o for o in owners if o.url in urls)
+        shared = (o for o in owners if refs & o.refs and (not o.closed or refs <= o.refs))
+        return next(named, None) or next(shared, None)
+
+    def join(task: dict, owner: Owner) -> None:
+        """Issue のタスクと二重に数えないように中止にする。合流が解けたら同期元の状態に戻る。"""
+        waiting = [
+            t["id"]
+            for t in tasks
+            if task["id"] in (t.get("depends_on") or []) and t["status"] not in CLOSED
+        ]
+        if waiting:
+            plan.linear.notices.append(
+                f"{' '.join(waiting)} は、合流で中止になる {task['id']} を待っています。"
+                f"依存を Linear {owner.key} のタスクに付け替えてください"
+            )
+        line = f"合流先: Linear {owner.key}"
+        notes = f"{JOINED_RE.sub('', task['notes'])}\n{line}"
+        edits = {"notes": notes} if notes != task["notes"] else {}
+        if task["status"] != "canceled":
+            edits["status"] = "canceled"
+        if edits:
+            plan.changes.append({"task": task, "edits": edits})
+        else:
+            plan.unchanged += 1
 
     linked: dict[str, Item] = {}
     for item in sorted(src.items, key=lambda x: x.number):
@@ -758,6 +1072,11 @@ def make_plan(
         task = synced.get(("item", item.uid))
         source_mark, detail = f"item:{item.uid}", f"Item #{item.number}（{item.bot}）"
         notes = None
+        if owner := owner_of(set(item.prs), item.issue_urls):
+            owner.items.append(item)
+            if task:
+                join(task, owner)
+            continue
         if task is None:
             # 先に PR だけで載せたタスクがあれば、新しく作らずに引き継ぐ。
             candidates = [
@@ -796,7 +1115,38 @@ def make_plan(
             continue
         if represented(item.prs, item.title, want["status"]):
             continue
+        if unsure and (item.prs or item.issue_urls):
+            plan.skip("Linear の一部を読めないため追加を待つ Item")
+            continue
         add(source_mark, detail, want, item.closed)
+
+    for owner in owners:
+        if not owner.items:
+            continue
+        plan.linear.joined += len(owner.items)
+        row = {"issue": owner.key, "id": owner.task["id"] if owner.task else None}
+        live = [x for x in owner.items if ITEM_STATUS[x.status] not in CLOSED]
+        moving = [x.number for x in live]
+        if owner.issue is None and src.issues_ok and live:
+            # 一覧から消えた Issue はもう変わらないので、動いている Item に合わせる。
+            task, item = owner.task, live[0]
+            want = {
+                "title": task["title"],
+                "initiative": task["initiative"],
+                "status": item_status(item, src, task),
+                "blocked_reason": item.reason,
+                "links": list(item.prs.values()),
+            }
+            change(task, want, None)
+            plan.linear.notices.append(
+                f"{task['id']} の Issue（{owner.key}）は Linear の一覧に無いので、"
+                f"動いている Item #{item.number} の状態に合わせます"
+            )
+            continue
+        if owner.closed and moving:
+            plan.linear.open_items.append(row | {"items": moving})
+        elif not owner.closed and not moving and any(x.status == "done" for x in owner.items):
+            plan.linear.stale.append(row | {"items": [x.number for x in owner.items]})
 
     if not src.items_ok or not src.prs_ok:
         # Item に紐づくかどうかか PR の状態が分からないので、PR だけのタスクには触らない。
@@ -811,7 +1161,11 @@ def make_plan(
         except ReadError as e:
             plan.errors.append(str(e))
     for node, task in pr_tasks.items():
-        owner = linked.get(own_ref(node) or "")
+        ref = own_ref(node)
+        if ref and (issue_owner := owner_of({ref})):
+            join(task, issue_owner)
+            continue
+        owner = linked.get(ref or "")
         merged = MERGED_RE.search(task["notes"])
         if merged or owner:
             # その PR を持つ Item のタスクが別にあるので、二重に数えないように閉じる。
@@ -846,7 +1200,7 @@ def make_plan(
     covered = linked.keys() | {r for k, t in synced.items() if k[0] == "item" for r in pr_refs(t)}
     for pr in sorted(by_id.values(), key=lambda x: (x.created, x.ref)):
         repo = pr.ref.split("#")[0]
-        if pr.id in known_prs or pr.ref in covered:
+        if pr.id in known_prs or pr.ref in covered or owner_of({pr.ref}):
             continue
         if pr.bot:
             plan.skip("bot の PR")
@@ -858,6 +1212,8 @@ def make_plan(
             continue
         elif now - pr.created < PR_GRACE_SECONDS:
             plan.skip("作られて 24 時間以内の PR")
+        elif unsure:
+            plan.skip("Linear の一部を読めないため追加を待つ PR")
         else:
             add(
                 f"github-pr:{pr.id}",
@@ -922,7 +1278,15 @@ def make_link_plan(issues: list[Issue], tasks: list[dict], picks: dict[str, str]
             if task.get(key) != value
         }
         out.links.append(
-            {"id": task["id"], "issue": issue.key, "title": issue.title, "differs": differs}
+            {
+                "id": task["id"],
+                "issue": issue.key,
+                "title": issue.title,
+                "differs": differs,
+                "due_before_start": bool(
+                    issue.due and task.get("start") and issue.due < task["start"]
+                ),
+            }
         )
 
     chosen = set()
@@ -930,6 +1294,8 @@ def make_link_plan(issues: list[Issue], tasks: list[dict], picks: dict[str, str]
         task, issue = by_id.get(task_id), by_key.get(key)
         if task is None or issue is None:
             raise SystemExit(f"--pick {task_id}={key}: タスクか Issue がありません")
+        if linear_mark(task) == issue.id:
+            continue  # 途中で止まった実行のやり直し。下で「印あり」に数える。
         if mark(task) or linear_mark(task) or issue.id in taken:
             raise SystemExit(f"--pick {task_id}={key}: もう同期元が決まっています")
         link(task, issue)
@@ -975,13 +1341,28 @@ def create(client, op: str, key: str, args: dict) -> None:
                 raise
 
 
-def change_task(client, task: dict, edits: dict) -> None:
-    version = task["version"]
-
+def writer(client, task: dict):
     def write(op: str, **args) -> None:
-        nonlocal version
-        version = client.write(op, {"id": task["id"], "version": version, **args})["version"]
+        # 変更の一覧は書き込む前の値で示すので、版だけを進める。
+        task["version"] = client.write(op, {"id": task["id"], "version": task["version"], **args})[
+            "version"
+        ]
 
+    return write
+
+
+def loosen_task(client, task: dict, edits: dict) -> None:
+    """外す依存と、変える前の親を外す。"""
+    write = writer(client, task)
+    if "depends_on" in edits:
+        if gone := [d for d in task.get("depends_on") or [] if d not in edits["depends_on"]]:
+            write("depend", deps=gone, remove=True)
+    if "parent" in edits and task.get("parent"):
+        write("set_parent", parent=None)
+
+
+def change_task(client, task: dict, edits: dict) -> None:
+    write = writer(client, task)
     if fields := {k: edits[k] for k in ("title", "initiative", "notes") if k in edits}:
         write("edit_task", **fields)
     if "links" in edits:
@@ -995,6 +1376,12 @@ def change_task(client, task: dict, edits: dict) -> None:
             write("unblock")
     if "due" in edits:
         write("schedule", **({"due": edits["due"]} if edits["due"] else {"clear": ["due"]}))
+    # ほかのタスクの形にもよるので、断られてもほかの欄が書けているように最後に書く。
+    old = task.get("depends_on") or []
+    if added := [d for d in edits.get("depends_on", []) if d not in old]:
+        write("depend", deps=added)
+    if edits.get("parent"):
+        write("set_parent", parent=edits["parent"])
 
 
 def apply_plan(client, settings: Settings, plan: Plan, known: set[str]) -> int:
@@ -1014,14 +1401,22 @@ def apply_plan(client, settings: Settings, plan: Plan, known: set[str]) -> int:
         except SystemExit as e:
             plan.errors.append(f"取り組み {settings.unclassified} を作れません: {e}")
             return 0
-    jobs = [(c["task"]["id"], change_task, (c["task"], c["edits"])) for c in plan.changes]
+    changes = [(c["task"]["id"], (c["task"], c["edits"])) for c in plan.changes]
+    # サーバーは 1 回ごとに全体の循環を検証する。全タスクの外す分を先に書けば、途中の形は
+    # いつも最後の形の一部になり、組み替えの順によらず通る。
+    jobs = [(name, loosen_task, args) for name, args in changes]
+    jobs += [(name, change_task, args) for name, args in changes]
     jobs += [(a["key"], create, ("add_task", a["key"], a["args"])) for a in plan.adds]
     done = 0
+    failed = set()
     for name, func, args in jobs:
+        if name in failed:
+            continue
         try:
             func(client, *args)
-            done += 1
+            done += func is not loosen_task
         except ApiError as e:
+            failed.add(name)
             plan.errors.append(f"{name}: {e}")
             if e.status not in (400, 404, 409):
                 plan.errors.append("残りの書き込みをやめました")
@@ -1140,6 +1535,8 @@ def report_link(link: LinkPlan, apply: bool, written: int) -> tuple[dict, str, b
         lines.append(f"~ {x['id']:<6} {x['issue']:<9} {x['title']}")
         for key, (old, new) in x["differs"].items():
             lines.append(f"    {key} が違います: {old or '（なし）'} / Linear {new or '（なし）'}")
+        if x["due_before_start"]:
+            lines.append("    Linear の期限が roadmap の開始日より前です（同期では写しません）")
     for x in link.undecided:
         lines.append(f"? {x['issue']:<9} {x['title']}（候補 {' '.join(x['tasks'])}）")
     lines += [f"! {e}" for e in errors]
@@ -1198,6 +1595,8 @@ def report(plan: Plan, settings: Settings, apply: bool, written: int) -> tuple[d
         ],
         "errors": plan.errors,
     }
+    if plan.linear:
+        data["linear"] = asdict(plan.linear)
     lines = []
     for a in plan.adds:
         t = a["args"]
@@ -1207,12 +1606,29 @@ def report(plan: Plan, settings: Settings, apply: bool, written: int) -> tuple[d
     for c in plan.changes:
         lines.append(f"~ {c['task']['id']:<6} {c['task']['title']}")
         for key, value in c["edits"].items():
+            if key == "depends_on":
+                old = " ".join(c["task"].get(key) or []) or "（なし）"
+                lines.append(f"    {key}: {old} → {' '.join(value) or '（なし）'}")
+                continue
             old = "" if key == "links" else f"{c['task'].get(key) or '（なし）'} → "
             shown = " ".join(value) if key == "links" else value or "（なし）"
             lines.append(f"    {key}: {old}{shown}")
     for m in plan.matched:
         lines.append(f"= {m['id']:<6} 手書き {m['status']} / 同期元 {m['source']}: {m['title']}")
     lines += [f"- 写さない: {why} {n} 件" for why, n in plan.skipped.items()]
+    if info := plan.linear:
+        for rows, text in (
+            (info.stale, "Item は終わったのに Issue が開いています"),
+            (info.open_items, "Issue は終わったのに Item が動いています"),
+        ):
+            for x in rows:
+                items = " ".join(f"#{n}" for n in x["items"])
+                lines.append(f"* {x['issue']}（{x['id'] or '追加'}）: {text}（Item {items}）")
+        lines += [f"* {x}" for x in info.notices]
+        lines.append(
+            f"Linear: 保管していない Issue {'不明' if info.unarchived is None else info.unarchived} 件、"
+            f"Issue のタスクに合流した Item {info.joined} 件"
+        )
     lines += [f"! {e}" for e in plan.errors]
     lines.append(
         f"追加 {len(plan.adds)} 件（うち未分類 {unclassified} 件）、変更 {len(plan.changes)} 件、"
