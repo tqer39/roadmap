@@ -282,6 +282,35 @@ mise run repo:sync -- --apply     # 書き込む
 - **読み取りの失敗**: 読めなかったものや一覧から消えたものは、完了や中止にせず今のまま残します。
   読めた分だけを写し、終了コードは 1 です。書き込みの失敗と設定の誤りも 0 以外になります。
 
+### Linear の Issue も写す（任意）
+
+設定に `[linear]` を書き、`enabled = true` にすると、Linear のチームの Issue も同じ同期で写します。
+Linear には書き込みません。`[linear]` がないか `enabled = false` なら読みもせず、動きは変わりません。
+`command` には、`list-issues --team <チーム> --include-archived --json` を付けると
+`{"ok": true, "result": {"issues": [...], "truncated": ..., "meta": {...}}}` を返す CLI を指定します。
+
+- **正本**: 題名・状態・期限は Linear です。roadmap 側で変えた値は次の同期で戻ります。
+  工程・開始日・見積もり・待ちの理由・親・依存は変えません。取り組みは「未分類」から動かすだけです。
+- **状態**: Linear の状態の種類で決めます。Triage と Backlog は `backlog`、Unstarted は `todo`、Started は `in_progress`
+  （`review_states` の名前なら `in_review`）、Completed は `done`、Canceled と Duplicate は `canceled` です。
+- **完了日**: Linear で最後に更新された日を使います。
+- **残すもの**: 読めなかった Issue と、削除などで一覧から消えた Issue のタスクは、今のまま残します。
+  一部しか読めなかったときは、読めた分だけを写し、終了コードは 1 です。
+- **まだしないこと**: 依存と親子は写しません。Item と Issue が同じ作業でも、手書きだったタスクに同じ PR のリンクか
+  同じ題名がなければ、別のタスクになります。
+
+同じ作業の手書きのタスクが既にあるときは、`enabled = true` にする前に対応の印を付けます。
+
+```bash
+mise run repo:sync -- --link-linear                          # 印を付ける組と、値の違いの一覧だけ
+mise run repo:sync -- --link-linear --pick T-12=ABC-3        # 自動で決まらない組を指定する
+mise run repo:sync -- --link-linear --pick T-12=ABC-3 --apply
+```
+
+題名が 1 対 1 で合うものだけを結びます。同じ題名が 2 つ以上あるものと、Issue は動いているのにタスクが
+終わっているものは、`?` で示すだけです。変えるのは `notes` だけで、題名・状態・期限は同期を有効にしたときに
+Linear に揃います。一覧の「違います」を先に確かめ、roadmap の期限を残したいものは Linear に入れてください。
+
 ## 更新と退避
 
 更新前にデータ用と認証用の D1 をそれぞれ退避し、変更した migrations を確認します。
