@@ -50,6 +50,17 @@ Issue・PR の URL は対応するタスクへ記録する。依頼で別担当�
 `notes` に `同期元: ` があるタスクは `mise run repo:sync`（[README](README.md#作業の-item-と-pr-を自動で写す)）が更新する。
 題名・状態は手で変えず、元の Item・GitHub の PR・Linear の Issue を変える（Linear は期限と、Issue 同士の依存・親子も）。本番への `--apply` は依頼された場合だけ行う。
 
+### Linear を使っている場合
+
+`同期元: linear:` のタスクがあるか、オーナーから指示があるときだけ従う。ほかの環境には当てはまらない。
+
+- 新しい計画のタスクは Linear に作る。roadmap には次の同期で写る。roadmap への追加は禁止しないが、同期の結果に「Linear に無い手書き」として数が出る。
+- ボットの日々の作業（Orca の Item）と、Item のない PR は Linear に作らない。同期が roadmap に写す。
+- Issue に当たる作業では、PR に Issue の番号を書き、Item に Issue の URL を付ける。二重のタスクにならず、Linear の連携があれば状態も進む。
+- 題名・状態・期限と Issue 同士の依存・親子は Linear で変える。roadmap で変えると 409（`linear_managed`）と直す先の URL が返る。別の操作で回避しない。
+- 開始日・見積もり・工程・待ちの理由・引き継ぎ・取り組みと、Item や手書きのタスクが相手の依存・親子は roadmap に書く。
+- `notes` を書き換えるときは、`同期元: linear:` と次の `Linear <番号>` の行を残す。印は同期だけが付け外しする。
+
 - `status`: backlog / todo / in_progress / in_review / done / canceled。
 - `depends_on`: 先に done が必要なタスク。循環・不存在・親子間の依存は禁止。
 - `blocked_reason`: 人や外部の待ち。解消したら `unblock`。

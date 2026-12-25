@@ -1150,6 +1150,71 @@ def test_link_refuses_a_partial_read(linear_command):
     assert "一部" in code and linear_command["client"].calls == []
 
 
+def test_unlink_removes_only_the_mark(linear_command):
+    client, run = linear_command["client"], linear_command["run"]
+    run("--link-linear", "--apply")
+    client.tasks["T-1"]["notes"] = f"前のメモ\n{client.tasks['T-1']['notes']}\n後のメモ"
+    before = dict(client.tasks["T-2"])
+    assert run("--unlink-linear", "T-1")[1]["counts"]["written"] == 0
+    code, data = run("--unlink-linear", "T-1", "--apply")
+    assert code == 0 and data["counts"]["written"] == 1
+    assert client.tasks["T-1"]["notes"] == "前のメモ\nLinear から切り離し: ABC-1\n後のメモ"
+    assert client.tasks["T-2"] == before
+    assert "T-1" in run("--unlink-linear", "T-1", "--apply")[0]
+    assert run("--unlink-linear", "all", "--apply")[1]["counts"]["written"] == 1
+    assert all(sync.linear_mark(t) is None for t in client.tasks.values())
+    assert run("--unlink-linear", "all")[1]["counts"]["change"] == 0
+    assert "同時" in run("--unlink-linear", "T-1", "--link-linear")[0]
+
+
+def test_unlink_keeps_human_lines_that_start_with_linear(linear_command):
+    client, run = linear_command["client"], linear_command["run"]
+    client.tasks["T-1"]["notes"] = "Linear で確認する\nLinear XYZ-9"
+    run("--link-linear", "--apply")
+    assert sync.linear_key(client.tasks["T-1"]) == "ABC-1"
+    client.tasks["T-1"]["notes"] += "\nLinear で確認した"
+    assert run("--unlink-linear", "T-1", "--apply")[0] == 0
+    assert client.tasks["T-1"]["notes"] == (
+        "Linear で確認する\nLinear XYZ-9\nLinear から切り離し: ABC-1\nLinear で確認した"
+    )
+
+
+# worker/ops/linear.test.ts の同じ表と揃える。
+@pytest.mark.parametrize(
+    ("notes", "found"),
+    [
+        ("メモ\r\n同期元: linear:x1\r\nLinear ABC-1\r\n後", ("x1", "ABC-1")),
+        ("Linear XYZ-9\n同期元: linear:x1\nLinear ABC-1", ("x1", "ABC-1")),
+        ("同期元: linear:x1\nLinear で確認する", ("x1", None)),
+        ("同期元: linear:x1\nメモ\nLinear ABC-1", ("x1", None)),
+        ("同期元: linear:x1 と書いたメモ", None),
+    ],
+)
+def test_linear_mark_reads_only_its_own_lines(notes, found):
+    task = manual() | {"notes": notes}
+    assert sync.linear_mark(task) == (found and found[0])
+    assert sync.linear_key(task) == ((found and found[1]) or "T-9")
+
+
+def test_every_write_is_marked_as_sync(command):
+    assert command["run"]("--apply")[0] == 0
+    assert command["client"].sync is True
+
+
+def test_open_handwritten_tasks_are_counted():
+    [added] = plan(source([item()])).adds
+    tasks = [
+        linked_task(),
+        stored(added, "T-1"),
+        manual("T-2", title="手書き"),
+        manual("T-3", title="済んだ手書き", status="done"),
+        manual("T-4", title="計画 2"),  # 対応付けを待つもの。Linear にはある
+    ]
+    result = linear_plan([detailed(), detailed(2)], tasks, items=[item()])
+    assert result.linear.handwritten == 1
+    assert "手書きの動いているタスク 1 件" in sync.report(result, WITH_LINEAR, False, 0)[1]
+
+
 def test_pick_needs_link_linear(command):
     assert "--link-linear" in command["run"]("--pick", "T-1=ABC-1")[0]
 

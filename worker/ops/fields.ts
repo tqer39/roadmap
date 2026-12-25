@@ -7,6 +7,8 @@ export class OpError extends Error {
     readonly status: 400 | 404 | 409 | 503,
     message: string,
     readonly code = status === 409 ? "conflict" : status === 404 ? "not_found" : "invalid",
+    /** 直す先など、画面がリンクにして示す URL。 */
+    readonly url: string | null = null,
   ) {
     super(message);
   }

@@ -46,6 +46,8 @@ export class WriteError extends Error {
   constructor(
     message: string,
     readonly confirmed: boolean,
+    /** 直す先（Linear の Issue など）。 */
+    readonly url: string | null = null,
   ) {
     super(message);
   }
@@ -73,13 +75,24 @@ export async function writeTask(request: TaskWrite, send: typeof fetch = fetch):
   });
   if (response.ok) return;
   const payload: unknown = await response.json().catch(() => null);
-  const body = (payload && typeof payload === "object" ? payload : {}) as { message?: string; error?: string };
+  const body = (payload && typeof payload === "object" ? payload : {}) as {
+    message?: string;
+    error?: string;
+    url?: string;
+  };
   // 認証・保守など Hub の再送照合より手前の拒否では、前回の送信の成否は分からない。
   const confirmed =
     !(request.userId !== undefined && body.error === "op_id_reused") &&
-    ["invalid", "not_found", "version_conflict", "conflict", "op_aborted", "op_id_reused", "write_failed"].includes(
-      body.error ?? "",
-    );
+    [
+      "invalid",
+      "not_found",
+      "version_conflict",
+      "conflict",
+      "linear_managed",
+      "op_aborted",
+      "op_id_reused",
+      "write_failed",
+    ].includes(body.error ?? "");
   throw new WriteError(
     request.userId !== undefined && body.error === "op_id_reused"
       ? "操作 ID の照合を確認できません。ボードで保存済みか確かめ、保留を解除してから必要な追加だけやり直してください"
@@ -87,5 +100,6 @@ export async function writeTask(request: TaskWrite, send: typeof fetch = fetch):
         ? `${body.message ?? "版が違います"}。読み直してからやり直してください`
         : (body.message ?? `HTTP ${response.status}`),
     confirmed,
+    typeof body.url === "string" ? body.url : null,
   );
 }

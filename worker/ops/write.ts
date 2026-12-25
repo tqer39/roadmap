@@ -4,9 +4,11 @@ import { CLOSED, type Handoff, type Initiative, type Task, type Workspace } from
 import * as f from "./fields";
 import { OpError } from "./fields";
 import { taskNumber, validateGraph } from "./graph";
+import { guardLinear } from "./linear";
 import type { Model } from "./model";
 
-export type Ctx = { actor: string; now: string; today: string };
+/** sync は、元の Item・PR・Linear の値を写す同期からの書き込みか。 */
+export type Ctx = { actor: string; now: string; today: string; sync?: boolean };
 export type Change =
   | { kind: "task"; before: Task | null; after: Task }
   | { kind: "initiative"; before: Initiative | null; after: Initiative };
@@ -277,5 +279,9 @@ export function planWrite(op: string, m: Model, args: unknown, ctx: Ctx): Plan {
   if (!fn) throw new OpError(404, `操作 ${op} はありません`);
   const a = f.object(args, "args");
   f.keys(a, ARGS[op], op);
-  return fn(m, a, ctx);
+  const plan = fn(m, a, ctx);
+  if (!ctx.sync) {
+    for (const c of plan.changes) if (c.kind === "task") guardLinear(m.tasks, c.before, c.after);
+  }
+  return plan;
 }

@@ -31,7 +31,11 @@ PR_LINE_RE = re.compile(r"^GitHub PR (\S+#\d+)$", re.MULTILINE)
 PR_URL_RE = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)(?:[/?#]|$)")
 PR_REF_RE = re.compile(r"[\w.-]+/[\w.-]+#\d+")
 # Linear の印は MARK_RE に入れない。Item と PR の同期からは、手書きのタスクと同じに見える。
-LINEAR_RE = re.compile(r"^同期元: linear:(\S+)$", re.MULTILINE)
+# 番号は印のすぐ次の行だけを読む。人のメモにも「Linear …」で始まる行がありうる。
+# shared/linear.ts の MARK と揃える（改行は LF と CRLF の両方）。
+LINEAR_RE = re.compile(
+    r"^同期元: linear:(\S+)\r?(?:\nLinear ([A-Za-z0-9]+-[0-9]+)\r?)?$", re.MULTILINE
+)
 LINEAR_URL_RE = re.compile(r"https://linear\.app/[^/]+/issue/[^/?#]+")
 # Item か PR だけのタスクを、同じ作業の Issue のタスクへ合流させた印。合流が解けたら消す。
 JOINED_RE = re.compile(r"\n?^合流先: Linear \S+$", re.MULTILINE)
@@ -687,6 +691,7 @@ class LinearReport:
     joined: int = 0  # Issue のタスクに合流し、別のタスクにしない Item
     stale: list[dict] = field(default_factory=list)  # Item は終わったのに Issue が開いている
     open_items: list[dict] = field(default_factory=list)  # Issue は終わったのに Item が動いている
+    handwritten: int = 0  # Linear にも Item・PR にも無い、動いている手書きのタスク
     notices: list[str] = field(default_factory=list)
 
 
@@ -737,8 +742,8 @@ def linear_notes(issue: Issue) -> str:
 
 
 def linear_key(task: dict) -> str:
-    found = re.search(r"^Linear (\S+)$", task.get("notes") or "", re.MULTILINE)
-    return found[1] if found else task["id"]
+    found = LINEAR_RE.search(task.get("notes") or "")
+    return (found and found[2]) or task["id"]
 
 
 def edge_plan(src: Source, tasks: list[dict], task_of: dict[str, str]) -> tuple[dict, list[str]]:
@@ -978,6 +983,14 @@ def make_plan(
                     issue_tasks[issue_id] = task
             elif mark(task) is None:
                 waiting.setdefault(title_key(task["title"]), []).append(task)
+        # 対応の印を付ける前のタスク（同じ題名の Issue がある）は、「Linear に無い」に数えない。
+        unlinked = {issue.title for issue in src.issues if issue.id not in issue_tasks}
+        info.handwritten = sum(
+            t["status"] not in CLOSED
+            for title, same in waiting.items()
+            if title not in unlinked
+            for t in same
+        )
         by_id = {issue.id: issue for issue in src.issues}
         for issue_id, task in issue_tasks.items():
             issue = by_id.get(issue_id)
@@ -1449,6 +1462,12 @@ def add_parser(sub, common) -> None:
         metavar="T-12=ABC-3",
         help="--link-linear で自動では決まらない組を指定する（何度でも）",
     )
+    sp.add_argument(
+        "--unlink-linear",
+        action="append",
+        metavar="T-12",
+        help="同期の代わりに Linear の印を外す（何度でも。all なら全部）",
+    )
     sp.add_argument("--config", help=f"同期の設定（既定: {DEFAULT_CONFIG}）")
 
 
@@ -1468,10 +1487,14 @@ def single_run():
 def run(root: Path, args) -> tuple[dict, str, bool]:
     if args.pick and not args.link_linear:
         raise SystemExit("--pick は --link-linear と一緒に使ってください")
+    if args.unlink_linear and args.link_linear:
+        raise SystemExit("--unlink-linear と --link-linear は同時に使えません")
     picks = parse_picks(args.pick)
     settings = load_settings(Path(os.path.expanduser(args.config or DEFAULT_CONFIG)))
 
     def work(apply: bool) -> tuple[dict, str, bool]:
+        if args.unlink_linear:
+            return execute_unlink(root, settings, args.unlink_linear, apply=apply)
         if args.link_linear:
             return execute_link(root, settings, picks, apply=apply)
         return execute(root, settings, apply=apply)
@@ -1487,7 +1510,9 @@ def connect(config: dict):
 
     if config["source"] != "api":
         raise SystemExit('同期は source = "api" で使ってください')
-    return Client(config)
+    client = Client(config)
+    client.sync = True
+    return client
 
 
 def execute_link(
@@ -1548,6 +1573,32 @@ def report_link(link: LinkPlan, apply: bool, written: int) -> tuple[dict, str, b
         f"書き込み済み {written} 件" if apply else "dry-run です。書き込むには --apply を付けます"
     )
     return data, "\n".join(lines), not errors
+
+
+def execute_unlink(root: Path, settings: Settings, ids: list[str], *, apply: bool):
+    """Issue を削除したときや Linear をやめるときに、印を外して roadmap で変えられるようにする。"""
+
+    def planned(client) -> Plan:
+        plan = Plan()
+        tasks = {t["id"]: t for t in client.request("/api/tasks?all=true")}
+        linked = [t for t in tasks if linear_mark(tasks[t])]
+        chosen = linked if ids == ["all"] else ids
+        if wrong := [t for t in chosen if t not in linked]:
+            raise SystemExit(f"Linear の印がないタスクです: {' '.join(wrong)}")
+        for tid in dict.fromkeys(chosen):
+            task = tasks[tid]
+            # notes は空にできないので、どの Issue だったかを残す。
+            line = f"Linear から切り離し: {linear_key(task)}"
+            notes = LINEAR_RE.sub(line, task["notes"])
+            plan.changes.append({"task": task, "edits": {"notes": notes}})
+        return plan
+
+    if not apply:
+        return report(planned(connect(configuration(root))), settings, False, 0)
+    with write_lock(root) as config:
+        client = connect(config)
+        plan = planned(client)
+        return report(plan, settings, True, apply_plan(client, settings, plan, set()))
 
 
 def execute(root: Path, settings: Settings, *, apply: bool) -> tuple[dict, str, bool]:
@@ -1627,7 +1678,8 @@ def report(plan: Plan, settings: Settings, apply: bool, written: int) -> tuple[d
         lines += [f"* {x}" for x in info.notices]
         lines.append(
             f"Linear: 保管していない Issue {'不明' if info.unarchived is None else info.unarchived} 件、"
-            f"Issue のタスクに合流した Item {info.joined} 件"
+            f"Issue のタスクに合流した Item {info.joined} 件、"
+            f"Linear に無い手書きの動いているタスク {info.handwritten} 件"
         )
     lines += [f"! {e}" for e in plan.errors]
     lines.append(
