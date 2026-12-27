@@ -1,0 +1,43 @@
+{
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+  extends: ['github>tqer39/renovate-config'],
+  // PR で動く CI も main の必須チェックも無く、検査されない更新が入るため、自動マージをすべて止める。
+  automerge: false,
+  platformAutomerge: false,
+  // 脆弱性の更新には packageRules より後にこの値が強制されるので、ここでも止める。
+  vulnerabilityAlerts: {
+    automerge: false,
+  },
+  packageRules: [
+    {
+      description: '共有設定の packageRules や更新種別ごとの設定で自動マージが有効になっても止める',
+      matchFileNames: ['**'],
+      automerge: false,
+    },
+    {
+      description: '配布物に取り込まれた依存の版と照合する記録なので、更新するとビルドが失敗する',
+      matchFileNames: ['third-party/**'],
+      enabled: false,
+    },
+    {
+      description: 'deploy.yml の pnpm と Node.js、package.json の pnpm は、mise の版と同じ PR で更新する',
+      matchFileNames: ['.github/workflows/deploy.yml', 'package.json'],
+      matchDepNames: ['node', 'pnpm'],
+      groupName: 'mise tools',
+      groupSlug: 'mise-tools',
+    },
+    {
+      description: '正本の更新後に dev-standards の plan と apply が必要なので、1 つの PR にまとめる',
+      matchFileNames: ['.standards/mise.project.toml'],
+      groupName: 'mise tools',
+      // 共有設定が uv に付ける groupSlug を上書きしないと、uv だけ別の PR になる。
+      groupSlug: 'mise-tools',
+      automerge: false,
+    },
+    {
+      description: 'dev-standards の生成物は state.json と照合されるので、直接は更新しない',
+      matchFileNames: ['mise.toml'],
+      enabled: false,
+    },
+  ],
+}
