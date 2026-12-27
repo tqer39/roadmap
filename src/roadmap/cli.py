@@ -282,6 +282,25 @@ def cmd_add_initiative(rm: Roadmap, args) -> None:
     out(args, data, f"追加しました: {args.slug}")
 
 
+def cmd_edit_initiative(rm: Roadmap, args) -> None:
+    doc = rm.initiatives.get(args.id)
+    if doc is None:
+        fail(f"取り組み {args.id} がありません")
+    edits = {k: getattr(args, k) for k in ("title", "summary") if getattr(args, k) is not None}
+    if not edits:
+        fail("--title・--summary のどちらかを付けてください")
+    if not edits.get("title", "-").strip():
+        fail("--title は空にできません")
+    doc.data.update(edits)
+    rm.touch(doc)
+    rm.save()
+    out(
+        args,
+        {k: doc.data.get(k, "") for k in ("id", "title", "summary")},
+        f"更新しました: {args.id}",
+    )
+
+
 def cmd_milestone(rm: Roadmap, args) -> None:
     """API では execute が先に処理する。YAML には置き場がない。"""
     fail("マイルストーンは source = api で使ってください")
@@ -495,7 +514,7 @@ def cmd_view(rm: Roadmap, args) -> None:
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--json", action="store_true", help="JSON で出力する")
-    common.add_argument("--expected-version", type=int, help="API の更新で期待するタスクの版")
+    common.add_argument("--expected-version", type=int, help="API の更新で期待する版")
     common.add_argument("--op-id", help="API の書き込みを送り直すときの操作 UUID")
 
     p = argparse.ArgumentParser(prog="roadmap", description="取り組みとタスクの管理")
@@ -525,7 +544,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="長いメモの本文も表示（YAML は notes/<id>.md、API は notes_body）",
     )
-    sp.add_argument("--version", action="store_true", help="API のタスクを版付きで表示")
+    sp.add_argument("--version", action="store_true", help="API のタスク・取り組みを版付きで表示")
     sp.add_argument(
         "--tree", action="store_true", help="子孫も表示（完了・別の取り組みの子も含む）"
     )
@@ -570,6 +589,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--summary", required=True, help="目的")
     sp.add_argument("--environment", type=environment)
     sp.add_argument("--target", help="目標日 YYYY-MM-DD")
+
+    sp = add("edit-initiative", cmd_edit_initiative, "取り組みの題名・目的を変える")
+    sp.add_argument("id", metavar="SLUG")
+    sp.add_argument("--title")
+    sp.add_argument("--summary", help="目的")
 
     sp = add("milestones", cmd_milestone, "マイルストーンの一覧（日付の早い順）")
     sp.add_argument("-i", "--initiative")
@@ -645,6 +669,7 @@ def main(argv: list[str] | None = None) -> None:
     writing = args.cmd in {
         "add",
         "add-initiative",
+        "edit-initiative",
         "status",
         "block",
         "unblock",
@@ -661,7 +686,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.expected_version is not None and (
         not writing or args.cmd in ("add", "add-initiative", "add-milestone", "archive")
     ):
-        fail("--expected-version はタスクとマイルストーンの更新で使ってください")
+        fail("--expected-version はタスク・取り組み・マイルストーンの更新で使ってください")
     if args.op_id is not None and (not writing or args.cmd == "archive"):
         fail("--op-id は API の書き込みで使ってください")
     if writing:
@@ -680,8 +705,11 @@ def execute(root: Path, args, config: dict, locked: bool = False) -> None:
         if args.cmd == "show" and (args.version or args.tree):
             from urllib.parse import quote
 
-            query = "?tree=1" if args.tree else ""
-            task = client.request(f"/api/tasks/{quote(args.id, safe='')}{query}")
+            if args.id.startswith("T-"):
+                kind, query = "tasks", "?tree=1" if args.tree else ""
+            else:
+                kind, query = "initiatives", "?all=1" if args.all else ""
+            task = client.request(f"/api/{kind}/{quote(args.id, safe='')}{query}")
             # 内容と版を同じ応答で返し、別々に読んだ間の更新を見逃さない。
             human = json.dumps(task, ensure_ascii=False, indent=2)
             for key in ("depends_on", "related", "dependents", "links"):

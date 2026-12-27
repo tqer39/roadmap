@@ -218,6 +218,12 @@ class Client:
                 return m["version"]
         raise SystemExit(f"マイルストーン {mid} がありません")
 
+    def initiative_version(self, slug: str) -> int:
+        version = self.request(f"/api/initiatives/{quote(slug, safe='')}").get("version")
+        if not isinstance(version, int):
+            raise SystemExit("取り組みの版を読めません。Worker を更新してください")
+        return version
+
     def load(self, root) -> Roadmap:
         rm = Roadmap(root, source="api")
 
@@ -244,10 +250,12 @@ class Client:
         if name == "archive":
             return []  # D1 は閉じたタスクも同じ表に保持する。
         values = vars(args)
-        if values.get("expected_version") is not None and not values.get("id", "").startswith(
-            ("T-", "M-")
+        if (
+            values.get("expected_version") is not None
+            and name != "edit-initiative"
+            and not values.get("id", "").startswith(("T-", "M-"))
         ):
-            raise SystemExit("--expected-version はタスクとマイルストーンの更新で使ってください")
+            raise SystemExit("取り組みへのリンクの追加に --expected-version は使えません")
         fields = {
             "add": (
                 "add_task",
@@ -267,6 +275,7 @@ class Client:
                 ],
             ),
             "add-initiative": ("add_initiative", ["title", "summary", "environment", "target"]),
+            "edit-initiative": ("edit_initiative", ["title", "summary"]),
             "status": ("set_status", ["status"]),
             "block": ("block", ["reason"]),
             "unblock": ("unblock", []),
@@ -285,12 +294,11 @@ class Client:
             params["links"] = args.link or []
         elif name == "add-initiative":
             params["id"] = args.slug
-        elif name in ("edit-milestone", "remove-milestone"):
+        elif name in ("edit-initiative", "edit-milestone", "remove-milestone"):
+            read = self.initiative_version if name == "edit-initiative" else self.milestone_version
             params["id"] = args.id
             params["version"] = (
-                args.expected_version
-                if args.expected_version is not None
-                else self.milestone_version(args.id)
+                args.expected_version if args.expected_version is not None else read(args.id)
             )
         elif name != "add-milestone":
             params["id"] = args.id
@@ -305,6 +313,8 @@ class Client:
             return {k: result[k] for k in ("id", "initiative", "name", "date", "version")}
         if name == "link":
             return {"id": result["id"], "links": result["links"]}
+        if name == "edit-initiative":
+            return {k: result[k] for k in ("id", "title", "summary")}
         if name == "add-initiative":
             return {
                 **legacy(result, INITIATIVE_KEYS),

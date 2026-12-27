@@ -42,7 +42,13 @@ def fake_api(monkeypatch):
             "parent": None,
             "notes": None,
         },
-        "initiative": {"id": "demo", "title": "Demo", "summary": "目的", "status": "active"},
+        "initiative": {
+            "id": "demo",
+            "title": "Demo",
+            "summary": "目的",
+            "status": "active",
+            "version": 5,
+        },
         "milestone": {
             "id": "M-3",
             "initiative": "demo",
@@ -125,6 +131,9 @@ def fake_api(monkeypatch):
                 return
             if self.path.endswith("_milestone"):
                 self.reply(200, {**state["milestone"], **params})
+                return
+            if self.path.endswith("edit_initiative"):
+                self.reply(200, {**state["initiative"], **params})
                 return
             if self.path.endswith("add_initiative"):
                 self.reply(200, {"status": "active", **params})
@@ -387,6 +396,16 @@ def test_api_reads_keep_cli_json(tmp_path, monkeypatch, capsys, fake_api, comman
             {"id": "new", "title": "New", "summary": "目的"},
         ),
         (
+            ("edit-initiative", "demo", "--title", "新しい題名"),
+            "edit_initiative",
+            {"id": "demo", "version": 5, "title": "新しい題名"},
+        ),
+        (
+            ("edit-initiative", "demo", "--summary", "", "--expected-version", "3"),
+            "edit_initiative",
+            {"id": "demo", "version": 3, "summary": ""},
+        ),
+        (
             ("link", "demo", "https://example.com"),
             "link",
             {"id": "demo", "urls": ["https://example.com"]},
@@ -425,6 +444,38 @@ def test_api_writes_contract(tmp_path, monkeypatch, capsys, fake_api, command, o
     # マイルストーンの版は、ほかに見る所がないので出す
     assert ("version" in result) == op.endswith("_milestone")
     assert (root / "initiatives/demo.yaml").read_bytes() == before
+
+
+def test_show_version_reads_initiative_from_api(tmp_path, monkeypatch, capsys, fake_api):
+    root = make_repo(tmp_path, [])
+    use_api(root, fake_api)
+    assert run(monkeypatch, root, capsys, "show", "demo", "--version")["version"] == 5
+    assert [path for path, _, _ in fake_api["requests"]] == ["/api/initiatives/demo"]
+
+
+def test_edit_initiative_stops_on_worker_without_versions(tmp_path, monkeypatch, capsys, fake_api):
+    root = make_repo(tmp_path, [])
+    use_api(root, fake_api)
+    del fake_api["initiative"]["version"]
+    with pytest.raises(SystemExit, match="Worker を更新"):
+        run(monkeypatch, root, capsys, "edit-initiative", "demo", "--title", "新")
+    assert not [body for _, _, body in fake_api["requests"] if body]
+
+
+def test_edit_initiative_in_yaml_changes_only_given_fields(tmp_path, monkeypatch, capsys):
+    root = make_repo(tmp_path, [])
+    before = run(monkeypatch, root, capsys, "show", "demo")
+    run(monkeypatch, root, capsys, "edit-initiative", "demo", "--summary", "新しい目的")
+    after = run(monkeypatch, root, capsys, "show", "demo")
+    assert after == {**before, "summary": "新しい目的"}
+    for command, message in (
+        (("demo",), "どちらか"),
+        (("demo", "--title", " "), "空"),
+        (("nothing", "--title", "a"), "ありません"),
+    ):
+        with pytest.raises(SystemExit, match=message):
+            run(monkeypatch, root, capsys, "edit-initiative", *command)
+    assert run(monkeypatch, root, capsys, "show", "demo") == after
 
 
 def test_api_conflict_is_not_retried(tmp_path, monkeypatch, capsys, fake_api):

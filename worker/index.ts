@@ -105,6 +105,7 @@ app.get("/api/board", async (c) => {
   const board: Board = {
     today: localDate(new Date(), (c.env as OptionalVars).TIME_ZONE),
     me: actor(c),
+    writable: c.get("principal").scope === "write",
     phases: [...PHASES],
     initiatives: [...m.initiatives.values()],
     tasks: [...m.tasks.values()],

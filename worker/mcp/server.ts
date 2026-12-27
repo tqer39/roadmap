@@ -52,6 +52,15 @@ const WRITE_TOOLS: Record<string, { description: string; input: z.ZodRawShape }>
       links: z.array(z.string()).optional(),
     },
   },
+  edit_initiative: {
+    description: "取り組みの題名と目的を変える（渡したものだけ）。id は変えられない",
+    input: {
+      id: z.string().describe("取り組みの id"),
+      version: z.number().int().describe("読んだときの版（show_initiative や list_initiatives の version）"),
+      title: z.string().optional(),
+      summary: z.string().optional().describe("目的"),
+    },
+  },
   add_task: {
     description: "タスクを追加する。parent に親タスクの id を付けると子を作る（取り組みは別でもよい）",
     input: {
@@ -198,7 +207,7 @@ function server(ctx: Ctx): McpServer {
       name,
       {
         description: tool.description,
-        inputSchema: name === "add_initiative" ? z.strictObject(shape) : z.object(shape),
+        inputSchema: name.endsWith("_initiative") ? z.strictObject(shape) : z.object(shape),
       },
       async (input: Record<string, unknown>) => {
         // 読むだけのトークンでは書けない（同意の画面で mcp:write を選ばなかったもの）。

@@ -20,7 +20,15 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  board = { today: "2027-01-01", me: "dev", phases: [...PHASES], tasks: [], milestones: [], initiatives: [] };
+  board = {
+    today: "2027-01-01",
+    me: "dev",
+    writable: true,
+    phases: [...PHASES],
+    tasks: [],
+    milestones: [],
+    initiatives: [],
+  };
   writes = [];
   behavior = "success";
   lost = false;
@@ -66,7 +74,14 @@ beforeEach(() => {
       let result = results.get(request.op_id);
       if (!result) {
         if (url.endsWith("add_initiative")) {
-          const initiative = { ...request.args, status: "active", environment: null, target: null, links: [] };
+          const initiative = {
+            ...request.args,
+            status: "active",
+            environment: null,
+            target: null,
+            links: [],
+            version: 1,
+          };
           board.initiatives.push(initiative);
           result = initiative;
         } else {
@@ -173,6 +188,7 @@ it.each(["initiative", "task"] as const)(
       environment: null,
       target: null,
       links: [],
+      version: 1,
     });
     await act(async () => root.render(<App />));
     const open = () => click(kind === "initiative" ? "取り組みを追加" : "タスクを追加");

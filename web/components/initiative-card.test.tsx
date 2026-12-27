@@ -14,6 +14,7 @@ const initiative: Initiative = {
   environment: null,
   target: null,
   links: [],
+  version: 1,
 };
 const tasks = [
   ...[1, 2, 3, 4].map((n) => task(n, "in_progress")),

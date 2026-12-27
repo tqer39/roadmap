@@ -62,6 +62,7 @@ export type Initiative = {
   environment: string | null;
   target: string | null;
   links: string[];
+  version: number;
 };
 
 /** 取り組みの節目（マイルストーン）。 */
@@ -79,6 +80,8 @@ export type Milestone = {
 export type Board = {
   today: string;
   me: string;
+  /** 書く権限があるか。無ければ編集の入口を出さない */
+  writable: boolean;
   phases: string[];
   initiatives: Initiative[];
   tasks: Task[];

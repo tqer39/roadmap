@@ -18,6 +18,7 @@ const initiative: Initiative = {
   environment: null,
   target: null,
   links: [],
+  version: 1,
 };
 let root: Root;
 let host: HTMLDivElement;

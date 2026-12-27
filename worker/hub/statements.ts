@@ -35,8 +35,8 @@ export function statements(db: D1Database, plan: Plan, meta: OpMeta): D1Prepared
   const out: D1PreparedStatement[] = [];
   // 版のガード: 読んだときの版と違えば（行が無くても）NOT NULL でエラーになり、全体が戻る。
   for (const c of plan.changes) {
-    if (c.kind !== "initiative" && c.before) {
-      const table = c.kind === "task" ? "tasks" : "milestones";
+    if (c.before) {
+      const table = `${c.kind}s`;
       out.push(
         db
           .prepare(
@@ -150,7 +150,13 @@ function milestoneStatement(
 
 function initiativeStatements(db: D1Database, before: Initiative | null, i: Initiative): D1PreparedStatement[] {
   const out = before
-    ? []
+    ? [
+        db
+          .prepare(
+            "UPDATE initiatives SET title = ?, summary = ?, version = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?",
+          )
+          .bind(i.title, i.summary, i.version, i.id),
+      ]
     : [
         db
           .prepare(

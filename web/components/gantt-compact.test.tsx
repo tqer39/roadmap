@@ -17,6 +17,7 @@ const ini = (id: string, title: string): Initiative => ({
   environment: null,
   target: null,
   links: [],
+  version: 1,
 });
 const active = [ini("demo", "架空の取り組み"), ini("quiet", "休んでいる取り組み")];
 const tasks = [
