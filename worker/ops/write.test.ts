@@ -199,6 +199,34 @@ describe("操作の結果", () => {
     expect(reopened.body).toMatchObject({ completed: null, version: 3 });
   });
 
+  it("add_task は閉じたタスクにだけ、渡された完了日を付ける", async () => {
+    const task = { initiative: "garden", title: "苗を買う", completed: "2026-04-01" };
+    expect((await op("add_task", { ...task, status: "done" })).body).toMatchObject({ completed: "2026-04-01" });
+    await refused("add_task", task, /completed は done/);
+    await refused("add_task", { ...task, status: "done", completed: "2026-02-30" }, /実在する日付/);
+  });
+
+  it("set_status は閉じるときにだけ、渡された完了日を付ける", async () => {
+    await refused("set_status", { id: "T-7", status: "todo", completed: "2026-04-01" }, /completed は done/);
+    const done = await op("set_status", { id: "T-7", status: "done", completed: "2026-04-01" });
+    expect(done.body).toMatchObject({ status: "done", completed: "2026-04-01" });
+  });
+
+  it("edit_task は題名と取り組みのうち渡したものだけを変える", async () => {
+    const before = await get("/api/tasks/T-3");
+    const moved = await op("edit_task", { id: "T-3", initiative: "trip" });
+    expect(moved.body).toMatchObject({ initiative: "trip", title: before.title, status: before.status, version: 2 });
+    const renamed = await op("edit_task", { id: "T-3", title: "新しい題名" });
+    expect(renamed.body).toMatchObject({ initiative: "trip", title: "新しい題名", version: 3 });
+    expect((await op("edit_task", { id: "T-3", title: "古い画面から", version: 1 })).status).toBe(409);
+    expect((await op("edit_task", { id: "T-3", initiative: "nowhere" })).status).toBe(404);
+    await refused("edit_task", { id: "T-3", title: " " }, /title/);
+    await refused("edit_task", { id: "T-3" }, /どれかを付けて/);
+    expect((await op("edit_task", { id: "T-3", notes: "同期の印" })).body).toMatchObject({ title: "新しい題名" });
+    expect((await get("/api/tasks/T-3")).notes).toBe("同期の印");
+    await refused("edit_task", { id: "T-3", status: "done" }, /受け付けません/);
+  });
+
   it("schedule は値を入れ、clear で消す", async () => {
     await op("schedule", { id: "T-3", start: "2026-04-01", due: "2026-04-10", estimate: 3 });
     const res = await op("schedule", { id: "T-3", clear: ["start", "estimate"] });

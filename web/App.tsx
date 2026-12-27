@@ -4,6 +4,7 @@ import { DepGraphSection } from "./components/dep-graph";
 import { GanttSection } from "./components/gantt";
 import { InitiativeCard } from "./components/initiative-card";
 import { PersonalTokens } from "./components/personal-tokens";
+import { StartViewToggle } from "./components/start-view-toggle";
 import { TaskDetail } from "./components/task-detail";
 import { Button } from "./components/ui/button";
 import { ZoomControls } from "./components/zoom-controls";
@@ -15,6 +16,7 @@ import { isoToDay } from "./lib/dates";
 import { detailOf } from "./lib/detail";
 import { buildIndex } from "./lib/model";
 import { schedule } from "./lib/schedule";
+import { readStartView, type View } from "./lib/start-view";
 
 const FILTERS = [
   ["all", "すべて"],
@@ -22,17 +24,34 @@ const FILTERS = [
   ["stuck", "止まっている"],
   ["ready", "次にできる"],
 ] as const;
-const VIEWS = [
+// 上端に貼り付く帯の高さを、その下に貼り付くガントの目盛りの位置へ渡す。帯は幅と文字サイズで折り返す。
+export function trackFiltersHeight(nav: HTMLElement | null) {
+  if (!nav) return;
+  const root = document.documentElement.style;
+  // offsetHeight は整数に丸めて目盛りが帯へわずかに潜るため、小数の境界の大きさを使う。
+  const observer = new ResizeObserver(([entry]) =>
+    root.setProperty("--filters-h", `${entry.borderBoxSize[0].blockSize}px`),
+  );
+  observer.observe(nav);
+  return () => {
+    observer.disconnect();
+    root.removeProperty("--filters-h");
+  };
+}
+
+const VIEWS: [View, string][] = [
   ["cards", "カード"],
   ["gantt", "ガント"],
-] as const;
+];
 
 function SignIn() {
   return (
     <main style={{ padding: 24 }}>
       <h1>Roadmap</h1>
       <p>
-        <a href={`/login?next=${encodeURIComponent(location.pathname)}`}>GitHub でサインイン</a>
+        <a className="sign-in" href={`/login?next=${encodeURIComponent(location.pathname)}`}>
+          GitHub でサインイン
+        </a>
       </p>
     </main>
   );
@@ -41,7 +60,7 @@ function SignIn() {
 export function App() {
   const { board, loadedAt, error, signedOut, live, refresh } = useBoard();
   const [filter, setFilter] = useState<(typeof FILTERS)[number][0]>("all");
-  const [view, setView] = useState<(typeof VIEWS)[number][0]>("cards");
+  const [view, setView] = useState<View>(readStartView);
   const [zi, zoom] = useZoom();
   const [taskId, closeDetail] = useTaskHash();
   const [creation, setCreation] = useState<CreateTarget | null>(null);
@@ -121,13 +140,14 @@ export function App() {
             ))}
           </div>
         </header>
-        <nav className="filters">
+        <nav className="filters" ref={trackFiltersHeight}>
           <span className="views">
             {VIEWS.map(([v, label]) => (
               <button type="button" key={v} aria-pressed={view === v} onClick={() => setView(v)}>
                 {label}
               </button>
             ))}
+            <StartViewToggle />
           </span>
           <span className="cf">
             {FILTERS.map(([f, label]) => (
@@ -156,6 +176,7 @@ export function App() {
                   model={model(i)}
                   idx={idx}
                   order={order}
+                  filter={filter}
                   onAddTask={() => setCreation({ kind: "task", id: i.id, title: i.title })}
                 />
               ))}
@@ -170,6 +191,7 @@ export function App() {
                       model={model(i)}
                       idx={idx}
                       order={order}
+                      filter={filter}
                       onAddTask={() => setCreation({ kind: "task", id: i.id, title: i.title })}
                     />
                   ))}
@@ -178,7 +200,17 @@ export function App() {
             )}
             <DepGraphSection idx={idx} />
           </div>
-          <GanttSection active={active} idx={idx} slots={slots} base={base} order={order} titleOf={titleOf} />
+          <GanttSection
+            active={active}
+            idx={idx}
+            slots={slots}
+            base={base}
+            order={order}
+            titleOf={titleOf}
+            milestones={board.milestones}
+            actor={board.me}
+            onSaved={refresh}
+          />
         </main>
       </div>
       {creation && (

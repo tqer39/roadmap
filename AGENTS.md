@@ -36,6 +36,10 @@ mise run repo:roadmap -- parent T-2 T-1
 mise run repo:roadmap -- schedule T-2 --start 2027-01-10 --due 2027-01-12 --estimate 3
 mise run repo:roadmap -- link T-2 https://example.com/issues/2
 mise run repo:roadmap -- gantt --json
+mise run repo:roadmap -- milestones --json
+mise run repo:roadmap -- add-milestone garden "種まきを始める" 2027-03-01
+mise run repo:roadmap -- edit-milestone M-3 --date 2027-03-08 --expected-version 1
+mise run repo:roadmap -- remove-milestone M-3
 mise run repo:roadmap -- validate --json
 ```
 
@@ -46,6 +50,20 @@ mise run repo:roadmap -- validate --json
 確定した失敗は理由に従い、`op_aborted` は新しい操作 ID でやり直す。
 API にない編集は対応する操作を実装してから行う。
 Issue・PR の URL は対応するタスクへ記録する。依頼で別担当に任せた場合は更新しない。
+
+`notes` に `同期元: ` があるタスクは `mise run repo:sync`（[README](README.md#作業の-item-と-pr-を自動で写す)）が更新する。
+題名・状態は手で変えず、元の Item・GitHub の PR・Linear の Issue を変える（Linear は期限と、Issue 同士の依存・親子も）。本番への `--apply` は依頼された場合だけ行う。
+
+### Linear を使っている場合
+
+`同期元: linear:` のタスクがあるか、オーナーから指示があるときだけ従う。ほかの環境には当てはまらない。
+
+- 新しい計画のタスクは Linear に作る。roadmap には次の同期で写る。roadmap への追加は禁止しないが、同期の結果に「Linear に無い手書き」として数が出る。
+- ボットの日々の作業（Orca の Item）と、Item のない PR は Linear に作らない。同期が roadmap に写す。
+- Issue に当たる作業では、PR に Issue の番号を書き、Item に Issue の URL を付ける。二重のタスクにならず、Linear の連携があれば状態も進む。
+- 題名・状態・期限と Issue 同士の依存・親子は Linear で変える。roadmap で変えると 409（`linear_managed`）と直す先の URL が返る。別の操作で回避しない。
+- 開始日・見積もり・工程・待ちの理由・引き継ぎ・取り組みと、Item や手書きのタスクが相手の依存・親子は roadmap に書く。
+- `notes` を書き換えるときは、`同期元: linear:` と次の `Linear <番号>` の行を残す。印は同期だけが付け外しする。
 
 - `status`: backlog / todo / in_progress / in_review / done / canceled。
 - `depends_on`: 先に done が必要なタスク。循環・不存在・親子間の依存は禁止。
@@ -63,6 +81,7 @@ Issue・PR の URL は対応するタスクへ記録する。依頼で別担当�
 - `web/`: React の画面。`GET /api/board` と `/api/live` の通知で取り直す。
 - `shared/`: 共通の型。`migrations/data/` と `migrations/auth/`: 表の定義。
 - `sample/seed.sql`: 架空のデータ。開発とテストだけに使い、本番へ自動投入しない。
+- `src/roadmap/sync.py`: 作業の Item と GitHub の PR からの同期。設定の実物はリポジトリの外に置く。
 - `src/roadmap/`: CLI。YAML はサンプル・テスト・移行・退避だけに残す。
 - `schema/roadmap.schema.json`: YAML の形。YAML のテストには `source = "yaml"` を明示する。
 

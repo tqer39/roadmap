@@ -9,10 +9,10 @@ import { planWrite } from "../ops/write";
 import { sampleStatements } from "./sample";
 import { statements } from "./statements";
 
-export type OpRequest = { op: string; args: unknown; op_id: string; actor: string };
+export type OpRequest = { op: string; args: unknown; op_id: string; actor: string; sync?: boolean };
 export type Outcome<T = unknown> =
   | { ok: true; result: T; replayed?: boolean }
-  | { ok: false; status: number; error: string; message: string };
+  | { ok: false; status: number; error: string; message: string; url?: string };
 
 export type Mode = "open" | "closing" | "closed";
 type HubState = {
@@ -124,9 +124,10 @@ export class Hub extends DurableObject<Cloudflare.Env> {
         actor: req.actor,
         now: now.toISOString().replace(/\.\d+Z$/, "Z"),
         today: localDate(now, (this.env as OptionalVars).TIME_ZONE),
+        sync: req.sync,
       });
     } catch (e) {
-      if (e instanceof OpError) return fail(e.status, e.code, e.message);
+      if (e instanceof OpError) return { ...fail(e.status, e.code, e.message), ...(e.url ? { url: e.url } : {}) };
       throw e;
     }
 

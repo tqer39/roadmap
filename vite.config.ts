@@ -37,6 +37,8 @@ export default defineConfig(({ command, isPreview }) => ({
           return { routes: [{ pattern: domain, custom_domain: true }], workers_dev: false, preview_urls: false };
         }
         if (command !== "serve" || isPreview) return;
+        // secrets.required があっても .dev.vars の DEV_LOGIN を読めるよう、開発時だけ宣言する。
+        const localVars = { ...config.vars, DEV_LOGIN: "" };
         const keys = config.secrets?.required ?? [];
         const overrides = Object.fromEntries(
           keys.flatMap((key) => {
@@ -44,11 +46,11 @@ export default defineConfig(({ command, isPreview }) => ({
             return value ? [[key, value]] : [];
           }),
         );
-        if (Object.keys(overrides).length === 0) return;
+        if (Object.keys(overrides).length === 0) return { vars: localVars };
         const fallback = unstable_getVarsForDev(
           config.userConfigPath,
           undefined,
-          config.vars,
+          localVars,
           process.env.CLOUDFLARE_ENV,
           true,
           config.secrets,

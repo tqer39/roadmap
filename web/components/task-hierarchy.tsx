@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { Task } from "../../shared/types";
 import { descendants } from "../../worker/ops/graph";
-import type { Index } from "../lib/model";
+import { type Index, isHttpUrl } from "../lib/model";
 import { confirmParent, type ParentDraft, parentEditor, selectParent } from "../lib/parent-draft";
 import { pendingWrite, rememberWrite, type TaskWrite, WriteError, writeTask } from "../lib/task-write";
 
@@ -23,6 +23,7 @@ export function TaskHierarchy({
   const [pending, setPending] = useState<TaskWrite | null>(() => pendingWrite(task.id));
   const [saved, setSaved] = useState<{ parent: string | null; version: number } | null>(null);
   const [message, setMessage] = useState("");
+  const [fixUrl, setFixUrl] = useState<string | null>(null);
   const sending = useRef(false);
   const awaitingRefresh = saved !== null && task.version <= saved.version;
   const editor = parentEditor(draft, task);
@@ -43,6 +44,7 @@ export function TaskHierarchy({
     setBusy(true);
     setPending(request);
     setMessage("");
+    setFixUrl(null);
     try {
       await writeTask(request);
       rememberWrite(task.id, null);
@@ -59,6 +61,7 @@ export function TaskHierarchy({
         rememberWrite(task.id, null);
         setPending(null);
         setMessage(e.message);
+        setFixUrl(e.url);
         onChanged();
       } else {
         setMessage(
@@ -149,6 +152,13 @@ export function TaskHierarchy({
         </fieldset>
       </form>
       {message && <p role="status">{message}</p>}
+      {fixUrl && isHttpUrl(fixUrl) && (
+        <p>
+          <a href={fixUrl} target="_blank" rel="noopener">
+            Linear の Issue を開く
+          </a>
+        </p>
+      )}
       {awaitingRefresh && (
         <button type="button" onClick={onChanged}>
           保存後の内容を読み直す

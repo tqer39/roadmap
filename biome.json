@@ -8,6 +8,8 @@
       "*.ts",
       "*.json",
       "*.jsonc",
+      "scripts/mise-run.mjs",
+      "scripts/mise-release.json",
       "!worker/worker-configuration.d.ts",
       "!web/roadmap.css",
       "!package.json"

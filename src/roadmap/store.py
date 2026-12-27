@@ -360,14 +360,12 @@ def validate(rm: Roadmap) -> list[str]:
             errors.append(f"{rel}: 対応する initiatives/{doc.slug}.yaml がありません")
 
     seen: dict[str, Path] = {}
-    edges: dict[str, list[str]] = {}
     for doc in rm.docs():
         for t in doc.tasks():
             tid = t["id"]
             if tid in seen:
                 errors.append(f"{tid}: id が重複しています（{seen[tid].name} と {doc.path.name}）")
             seen[tid] = doc.path
-            edges[tid] = list(t.get("depends_on") or [])
 
     idx = rm.task_index()
     for tid, (t, _doc) in idx.items():
@@ -395,6 +393,13 @@ def validate(rm: Roadmap) -> list[str]:
         if p.stem not in idx:
             errors.append(f"notes/{p.name}: 対応するタスク {p.stem} がありません")
 
+    return errors + graph_errors(idx, blocked=bool(errors))
+
+
+def graph_errors(idx, *, blocked: bool = False) -> list[str]:
+    """依存と親子の循環。blocked（ほかの誤りがある）なら、両方を合わせた検査は省く。"""
+    errors: list[str] = []
+    edges = {tid: list(t.get("depends_on") or []) for tid, (t, _) in idx.items()}
     if cycle := find_cycle(edges):
         errors.append("depends_on が循環しています: " + " -> ".join(cycle))
     parents = {tid: [t["parent"]] for tid, (t, _) in idx.items() if t.get("parent")}
@@ -413,7 +418,7 @@ def validate(rm: Roadmap) -> list[str]:
     for tid in idx:
         combined[tid] = [d for a in [tid, *ancestors[tid]] for d in edges.get(a, [])]
         combined[tid] += [c for c, (ct, _) in idx.items() if ct.get("parent") == tid]
-    if not errors and (cycle := find_cycle(combined)):
+    if not blocked and not errors and (cycle := find_cycle(combined)):
         errors.append("depends_on と parent を合わせると循環しています: " + " -> ".join(cycle))
     return errors
 

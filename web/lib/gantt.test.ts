@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { isoToDay } from "./dates";
+import type { Initiative, Milestone } from "../../shared/types";
+import { dayToIso, isoToDay } from "./dates";
 import { components, layoutGraph } from "./dep-graph";
 import { idxOf, must, task } from "./fixtures";
-import { BAR_H, ganttViews, LABEL_W, layoutGantt, tree, visibleTasks } from "./gantt";
+import { BAR_H, compactGeometry, type Group, ganttViews, LABEL_W, layoutGantt, tree, visibleTasks } from "./gantt";
 import { schedule } from "./schedule";
 
 const BASE = isoToDay("2026-12-12");
@@ -78,6 +79,70 @@ describe("tree", () => {
     );
     expect(rows).toHaveLength(n);
     expect(rows[n - 1][1]).toHaveLength(n - 1);
+  });
+});
+
+describe("マイルストーン", () => {
+  const ms = (n: number, initiative: string, date: string): Milestone => ({
+    id: `M-${n}`,
+    initiative,
+    name: `節目 ${n}`,
+    date,
+    version: 1,
+    updated_by: null,
+    updated_at: null,
+  });
+  const iso = (d: number) => dayToIso(BASE + d);
+  const inis = ["demo", "other", "empty"].map((id) => ({ id, title: id }) as Initiative);
+
+  it("すべてには進めている取り組みの印を並べ、過ぎて久しいものと終わった取り組みのものは出さない", () => {
+    const i = idxOf([task(1, "todo")]);
+    const list = [ms(1, "demo", iso(-30)), ms(2, "demo", iso(-3)), ms(3, "other", iso(5)), ms(4, "gone", iso(6))];
+    const views = ganttViews(inis, i, schedule(i, BASE), BASE, (x) => x, list);
+    // タスクが無くても、印のある取り組みは選べる
+    expect(views.map((v) => [v.key, v.milestones.map((m) => m.id), v.groups.length])).toEqual([
+      ["all", ["M-2", "M-3"], 1],
+      ["demo", ["M-2"], 1],
+      ["other", ["M-3"], 0],
+    ]);
+  });
+
+  it.each([
+    ["PC", undefined],
+    ["スマホ", compactGeometry(12)],
+  ])("%s: 帯をタスクの上に置き、印は日付の列に、軸の外の日付は端に出す", (_, geometry) => {
+    const i = idxOf([task(1, "todo")]);
+    const list = [ms(1, "demo", iso(5)), ms(2, "other", iso(500))];
+    const l = layoutGantt([["demo", ["T-1"]]], i, schedule(i, BASE), BASE, [], undefined, geometry, list);
+    if (l.empty || !l.marks) throw new Error("帯がありません");
+    const [near, far] = l.marks.rows;
+    const day = must(l.days.find((d) => d.iso === iso(5)));
+    const dayW = l.days[1].x - l.days[0].x;
+    expect(near.path).toMatch(new RegExp(`^M${day.x + dayW / 2},`));
+    expect(far.path).toBeNull();
+    expect(far.text).toEqual({ x: l.edgeRight, anchor: "end", body: `${iso(500)} →` });
+    expect(l.groups[0].y).toBeGreaterThan(far.y);
+    expect(l.rows[0].y).toBeGreaterThan(l.groups[0].y);
+  });
+
+  it.each([24, 12, 4])("1 日 %i px でも、右端の印の日付が図の中に収まる", (dayW) => {
+    const i = idxOf([]);
+    for (const n of [5, 62, 90, 118, 119, 120, 121, 125]) {
+      const list = [ms(1, "demo", iso(n))];
+      const l = layoutGantt([], i, new Map(), BASE, [], undefined, compactGeometry(dayW), list);
+      if (l.empty || !l.marks) throw new Error("帯がありません");
+      const { text, path } = l.marks.rows[0];
+      // 12px の太字の「12/28」は約 36px
+      if (path) expect(text.x + 40).toBeLessThanOrEqual(l.width);
+      else expect(text).toMatchObject({ anchor: "end", x: l.edgeRight });
+      if (n <= 120) expect(path).not.toBeNull();
+    }
+  });
+
+  it("タスクが無くても、印だけで図を描ける", () => {
+    const i = idxOf([]);
+    const l = layoutGantt([], i, new Map(), BASE, [], undefined, undefined, [ms(1, "demo", iso(2))]);
+    expect(l.empty).toBe(false);
   });
 });
 
@@ -165,5 +230,29 @@ describe("依存の図", () => {
     const i = idxOf(ts);
     const comp = components(i)[0];
     expect(layoutGraph(comp, i).pos.size).toBe(n);
+  });
+});
+
+describe("スマホの配置", () => {
+  const groups: Group[] = [["demo", ["T-1", "T-2"]]];
+  const idx = idxOf([task(1, "in_progress"), task(2, "todo", { depends_on: ["T-1"] })]);
+  const slots = schedule(idx, BASE);
+
+  it("題名の欄を取らず、依存の線は題名の行を横切らずに棒の間の隙間で折り返す", () => {
+    const g = layoutGantt(groups, idx, slots, BASE, [], undefined, compactGeometry(12));
+    if (g.empty) throw new Error("空です");
+    // 今日の前に 16 日（190px 分）の余白があるだけで、題名の欄はない
+    expect(g.todayX).toBe(16 * 12);
+    const [a, b] = g.rows;
+    const bend = Number(g.deps[0].path.match(/ V([\d.]+)/)?.[1]);
+    expect(bend).toBeGreaterThan(a.cy + 7);
+    expect(bend).toBeLessThanOrEqual(b.y);
+  });
+
+  it("出すタスクがなくても、取り組みの見出しは残す", () => {
+    const g = layoutGantt([["demo", []]], idx, slots, BASE, [], undefined, compactGeometry(4));
+    expect(g.empty).toBe(false);
+    if (!g.empty) expect(g.width - g.todayX).toBeGreaterThanOrEqual(700);
+    expect(layoutGantt([["demo", []]], idx, slots, BASE, []).empty).toBe(true);
   });
 });

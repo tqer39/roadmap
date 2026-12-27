@@ -312,7 +312,7 @@ describe("道ごとの認可（6.3 の表）", () => {
 
   it("サンプルの投入は管理者の Cookie だけで、空の DB にだけ入る", async () => {
     await env.DB.batch(
-      ["task_links", "task_deps", "tasks", "initiatives"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)),
+      ["task_links", "task_deps", "tasks", "milestones", "initiatives"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)),
     );
     const helper = (await signIn("helper", 2)).cookie as string;
     const hc = (await sessionOf(helper)).body.csrf;

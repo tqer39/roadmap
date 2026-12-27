@@ -27,11 +27,14 @@ const failure = (message: string) => ({ content: [{ type: "text" as const, text:
 
 const id = z.string().describe("タスクの id（T-<番号>）");
 const version = z.number().int().describe("読んだときの版（show_task や list_tasks の version）");
+const milestoneId = z.string().describe("マイルストーンの id（M-<番号>）");
+const milestoneVersion = z.number().int().describe("読んだときの版（list_milestones の version）");
 const opId = z
   .string()
   .uuid()
   .describe("やり直しで二重に書かないための UUID（必須）。応答が届かず送り直すときは同じ値を使う");
 const nullableText = z.string().nullable().optional();
+const completed = z.string().optional().describe("完了日（YYYY-MM-DD）。done・canceled だけ。省くと今日");
 const phase = z.enum(PHASES).describe(`工程（${PHASES.join(" → ")}）。status とは独立`);
 const workspace = z.object({ repo: z.string(), branch: z.string(), path: z.string().optional() });
 
@@ -68,9 +71,10 @@ const WRITE_TOOLS: Record<string, { description: string; input: z.ZodRawShape }>
         .object({ context: z.string().optional(), next_step: z.string().optional(), workspace: workspace.optional() })
         .optional(),
       notes: z.string().optional(),
+      completed,
     },
   },
-  set_status: { description: "状態を変える", input: { id, version, status: z.string() } },
+  set_status: { description: "状態を変える", input: { id, version, status: z.string(), completed } },
   block: { description: "人・外部待ちの理由を付ける", input: { id, version, reason: z.string() } },
   unblock: { description: "待ちの理由を外す", input: { id, version } },
   depend: {
@@ -105,10 +109,33 @@ const WRITE_TOOLS: Record<string, { description: string; input: z.ZodRawShape }>
     description: "タスクか取り組みにリンクを足す（取り組みには version は要らない）",
     input: { id: z.string(), version: version.optional(), urls: z.array(z.string()) },
   },
+  add_milestone: {
+    description: "マイルストーン（取り組みの節目）を追加する。日付は YYYY-MM-DD",
+    input: { initiative: z.string(), name: z.string(), date: z.string() },
+  },
+  edit_milestone: {
+    description: "マイルストーンの名前・日付・取り組みを変える（渡したものだけ）",
+    input: {
+      id: milestoneId,
+      version: milestoneVersion,
+      initiative: z.string().optional(),
+      name: z.string().optional(),
+      date: z.string().optional(),
+    },
+  },
+  remove_milestone: { description: "マイルストーンを消す", input: { id: milestoneId, version: milestoneVersion } },
 };
 
 function server(ctx: Ctx): McpServer {
-  const s = new McpServer({ name: "roadmap", version: "0.1.0" });
+  const s = new McpServer(
+    { name: "roadmap", version: "0.1.0" },
+    {
+      instructions:
+        "notes に「同期元: linear:」があるタスクは Linear が正本です。題名・状態・期限と、Issue どうしの依存・親子は、" +
+        "ここでは変えられません（linear_managed）。返された Issue を Linear で変えてください。" +
+        "開始日・見積もり・工程・待ちの理由・引き継ぎは、ここで書きます。",
+    },
+  );
   const model = () => loadModel(ctx.env.DB);
 
   s.registerTool("list_initiatives", { description: "取り組みの一覧と進み具合", inputSchema: z.object({}) }, async () =>
@@ -121,6 +148,15 @@ function server(ctx: Ctx): McpServer {
       inputSchema: z.object({ id: z.string(), all: z.boolean().optional() }),
     },
     async (a) => text(showInitiative(await model(), a.id, { all: a.all })),
+  );
+  s.registerTool(
+    "list_milestones",
+    {
+      description: "マイルストーンの一覧（日付の早い順）",
+      inputSchema: z.object({ initiative: z.string().optional() }),
+    },
+    async (a) =>
+      text([...(await model()).milestones.values()].filter((x) => !a.initiative || x.initiative === a.initiative)),
   );
   s.registerTool(
     "list_tasks",

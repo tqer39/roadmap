@@ -277,6 +277,23 @@ describe("MCP サーバー", () => {
     await client.close();
   });
 
+  it("マイルストーンを一覧・追加・変更・削除できる", async () => {
+    const client = await connect(await authorize("owner", true));
+    const run = async (name: string, args: Record<string, unknown>) => {
+      const out = await client.callTool({ name, arguments: args });
+      expect(out.isError).toBeFalsy();
+      return json(out);
+    };
+    const op_id = () => crypto.randomUUID();
+    const added = await run("add_milestone", { op_id: op_id(), initiative: "trip", name: "出発", date: "2027-07-20" });
+    const args = { op_id: op_id(), id: added.id, version: added.version, name: "帰宅" };
+    const edited = await run("edit_milestone", args);
+    expect(await run("list_milestones", { initiative: "trip" })).toEqual([edited]);
+    expect(edited).toMatchObject({ name: "帰宅", date: "2027-07-20", version: 2 });
+    await run("remove_milestone", { op_id: op_id(), id: added.id, version: 2 });
+    expect(await run("list_milestones", { initiative: "trip" })).toEqual([]);
+  });
+
   it("発見 → 登録 → 認可 → ツールの一覧・読む・書くまでできる", async () => {
     const grant = await authorize("owner", true);
     const client = await connect(grant);
@@ -303,12 +320,49 @@ describe("MCP サーバー", () => {
       { actor: `github:1/mcp:${grant.clientId}`, op: "set_status" },
     ]);
 
+    // 完了日は落とさずに操作の層へ渡す
+    const added = await client.callTool({
+      name: "add_task",
+      arguments: {
+        op_id: crypto.randomUUID(),
+        initiative: "garden",
+        title: "苗",
+        status: "done",
+        completed: "2026-04-01",
+      },
+    });
+    expect(json(added)).toMatchObject({ status: "done", completed: "2026-04-01" });
+
     // 操作の層の検証もそのまま通る（版が違えば断る）
     const stale = await client.callTool({
       name: "block",
       arguments: { op_id: crypto.randomUUID(), id: "T-3", version: 1, reason: "x" },
     });
     expect(stale.isError).toBe(true);
+    await client.close();
+  });
+
+  it("Linear が正本の欄は、直す先の Issue を示して断る", async () => {
+    const link = "https://linear.app/example/issue/ABC-1/title";
+    await env.DB.batch([
+      env.DB.prepare("INSERT OR REPLACE INTO notes VALUES ('T-3', '同期元: linear:id-1\nLinear ABC-1')"),
+      env.DB.prepare("INSERT INTO task_links VALUES ('T-3', 99, ?)").bind(link),
+    ]);
+    const client = await connect(await authorize("owner", true));
+    expect(client.getInstructions()).toContain("linear_managed");
+    const args = { id: "T-3", version: 1 };
+    const res = await client.callTool({
+      name: "set_status",
+      arguments: { op_id: crypto.randomUUID(), ...args, status: "done" },
+    });
+    expect(res.isError).toBe(true);
+    expect(JSON.stringify(res.content)).toContain("linear_managed");
+    expect(JSON.stringify(res.content)).toContain(link);
+    const phase = await client.callTool({
+      name: "set_phase",
+      arguments: { op_id: crypto.randomUUID(), ...args, phase: "実装" },
+    });
+    expect(phase.isError).toBeFalsy();
     await client.close();
   });
 

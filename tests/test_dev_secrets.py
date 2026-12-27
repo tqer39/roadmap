@@ -8,6 +8,42 @@ import pytest
 REPOSITORY = Path(__file__).resolve().parents[1]
 
 
+def test_deploy_button_secret_inputs_exclude_local_login_and_time_zone():
+    required = {
+        "GITHUB_CLIENT_ID",
+        "GITHUB_CLIENT_SECRET",
+        "COOKIE_SECRET",
+        "ALLOWED_GITHUB_LOGINS",
+    }
+    example = (REPOSITORY / ".dev.vars.example").read_text()
+    values = dict(
+        line.split("=", 1) for line in example.splitlines() if line and not line.startswith("#")
+    )
+    assert set(values) == required
+    assert all(value == "" for value in values.values())
+    assert not (REPOSITORY / ".env.example").exists()
+    result = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            "import {unstable_readConfig} from 'wrangler';"
+            "const config = unstable_readConfig({config:'wrangler.jsonc'}, {useRedirectIfAvailable:false});"
+            "console.log(JSON.stringify({vars:config.vars,secrets:config.secrets}));",
+        ],
+        cwd=REPOSITORY,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    config = json.loads(result.stdout)
+    assert config["vars"] == {"TIME_ZONE": "Asia/Tokyo"}
+    assert set(config["secrets"]["required"]) == required
+    descriptions = json.loads((REPOSITORY / "package.json").read_text())["cloudflare"]["bindings"]
+    assert set(descriptions) == required | {"TIME_ZONE"}
+
+
 @pytest.mark.parametrize("keychain", [False, True])
 def test_vite_worker_receives_keychain_with_dev_vars_fallback(tmp_path, keychain):
     (tmp_path / "wrangler.jsonc").write_text(
@@ -19,7 +55,7 @@ def test_vite_worker_receives_keychain_with_dev_vars_fallback(tmp_path, keychain
                 "d1_databases": [{"binding": "DB", "database_name": "fake-data"}],
                 "durable_objects": {"bindings": [{"name": "PROBE", "class_name": "Probe"}]},
                 "migrations": [{"tag": "v1", "new_sqlite_classes": ["Probe"]}],
-                "vars": {"DEV_LOGIN": "unset"},
+                "vars": {"TIME_ZONE": "Asia/Tokyo"},
                 "secrets": {
                     "required": [
                         "GITHUB_CLIENT_ID",
@@ -115,6 +151,7 @@ def test_build_custom_domain_is_optional_and_validated(tmp_path, domain, workers
     (tmp_path / "index.ts").write_text("export default {fetch() {return new Response('ok')}}")
     (tmp_path / "index.html").write_text('<script type="module" src="/client.js"></script>')
     (tmp_path / "client.js").write_text("console.log('fake-client')")
+    (tmp_path / ".dev.vars").write_text("DEV_LOGIN=dev\n")
     env = {k: v for k, v in os.environ.items() if not k.startswith("ROADMAP_")}
     env.update(
         VITE_IMPORT=str(REPOSITORY / "node_modules/vite/dist/node/index.js"),
@@ -151,6 +188,8 @@ def test_build_custom_domain_is_optional_and_validated(tmp_path, domain, workers
     configs = list((tmp_path / "dist").rglob("wrangler.json"))
     assert len(configs) == 1
     config = json.loads(configs[0].read_text())
+    assert "DEV_LOGIN" not in config.get("vars", {})
+    assert "DEV_LOGIN" not in config.get("secrets", {}).get("required", [])
     if domain:
         assert config["routes"] == [{"pattern": domain, "custom_domain": True}]
         assert config["workers_dev"] is False

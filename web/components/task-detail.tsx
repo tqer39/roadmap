@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
+import { linearIssue } from "../../shared/linear";
 import type { TaskEvent } from "../../shared/types";
 import type { Detail } from "../lib/detail";
 import { type Index, isHttpUrl } from "../lib/model";
@@ -63,6 +64,7 @@ export function TaskDetail({
   const t = detail.task;
   const refs = (ids: string[]) => (ids.length ? ids.map((id) => <Ref key={id} id={id} idx={idx} />) : null);
   const h = t.handoff;
+  const issue = linearIssue(t);
   const rows: { k: string; v: ReactNode }[] = [
     { k: "状態", v: detail.status },
     { k: "取り組み", v: detail.initiative },
@@ -112,6 +114,19 @@ export function TaskDetail({
         <h3>
           {t.id} {t.title}
         </h3>
+        {issue && (
+          <p className="note">
+            題名・状態・期限と、Issue どうしの親子・依存は{" "}
+            {issue.url ? (
+              <a href={issue.url} target="_blank" rel="noopener">
+                Linear の {issue.key}
+              </a>
+            ) : (
+              `Linear${issue.key ? ` の ${issue.key}` : ""}`
+            )}{" "}
+            で変えます。次の同期でここに写ります。
+          </p>
+        )}
         <dl>
           {rows.map(({ k, v }) =>
             v == null || v === "" ? null : (

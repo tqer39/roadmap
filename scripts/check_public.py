@@ -84,9 +84,33 @@ def check_commit(root: Path, revision: str, lines: list[str] | None) -> int:
         checkout = base / "checkout"
         git("clone", "--quiet", "--no-checkout", "--shared", str(root), str(checkout))
         git("-C", str(checkout), "checkout", "--quiet", "--detach", commit)
+        home = base / "home"
+        home.mkdir()
+        # 資格情報や言語ランタイムへの注入設定を列挙しきれないため、OS の基礎設定だけを許可する。
+        allowed = {
+            "PATH",
+            "TMPDIR",
+            "TMP",
+            "TEMP",
+            "SYSTEMROOT",
+            "SystemRoot",
+            "WINDIR",
+            "LANG",
+            "LC_ALL",
+        }
+        build_env = {key: value for key, value in os.environ.items() if key in allowed}
+        build_env.update(
+            HOME=str(home),
+            XDG_CONFIG_HOME=str(home / ".config"),
+            XDG_DATA_HOME=str(home / ".local/share"),
+            XDG_CACHE_HOME=str(home / ".cache"),
+            XDG_STATE_HOME=str(home / ".local/state"),
+            CI="true",
+            WRANGLER_SEND_METRICS="false",
+        )
         # ビルドの診断にも値が入る可能性があるため、失敗時も出力を流さない。
         for command in (["pnpm", "install", "--frozen-lockfile"], ["pnpm", "build"]):
-            subprocess.run(command, cwd=checkout, check=True, capture_output=True)
+            subprocess.run(command, cwd=checkout, env=build_env, check=True, capture_output=True)
         distribution = base / "distribution"
         distribution.mkdir()
         copy_distribution(checkout / "dist/client", distribution, None)
@@ -159,11 +183,12 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument(
         "--commit", help="公開するコミットと同じ SHA の隔離ビルドを検査（語一覧必須）"
     )
+    parser.add_argument("--terms-file", type=Path, help="git 管理外の公開前検査用の語一覧")
     args = parser.parse_args(argv)
     try:
         root = Path(git("rev-parse", "--show-toplevel").decode().strip())
         source = args.directory.resolve() if args.directory else None
-        terms_value = os.environ.get("ROADMAP_PRIVATE_TERMS_FILE")
+        terms_value = args.terms_file or os.environ.get("ROADMAP_PRIVATE_TERMS_FILE")
         terms = Path(terms_value).resolve() if terms_value else None
         lines = None
         if terms is None and not args.staged:

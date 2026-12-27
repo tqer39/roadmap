@@ -1,5 +1,6 @@
 import type { Task } from "../../shared/types";
 import { childrenMap, unmetDeps } from "../../worker/ops/graph";
+import { useCompact } from "../hooks/use-compact";
 import { type CardModel, MAX_NEST, type PhaseRow as PhaseRowData } from "../lib/card";
 import { type Index, leafTasks, STATUS_LABEL, stateOf, taskUrl } from "../lib/model";
 import { PhaseTag } from "./task-phase";
@@ -100,15 +101,33 @@ function Section({
   label,
   limit,
   ctx,
+  folded,
 }: {
   model: CardModel;
   kind: "running" | "ready" | "stuck";
   label: string;
   limit?: number;
   ctx: Ctx;
+  /** スマホ: 件数だけにたたむ。取り組みを続けて眺められる長さにするため */
+  folded?: boolean;
 }) {
   const items = model.groups[kind];
   if (!items.length) return null;
+  if (folded)
+    return (
+      <details className={`grp g-${kind}`}>
+        <summary>
+          <h4>
+            {label} <span className="n">{items.length}</span>
+          </h4>
+        </summary>
+        <ul>
+          {items.map((t) => (
+            <TaskLi key={t.id} t={t} ctx={ctx} />
+          ))}
+        </ul>
+      </details>
+    );
   const head = limit ? items.slice(0, limit) : items;
   const rest = limit ? items.slice(limit) : [];
   return (
@@ -140,12 +159,16 @@ export function InitiativeCard({
   idx,
   order,
   onAddTask,
+  filter = "all",
 }: {
   model: CardModel;
   idx: Index;
   order: string[];
   onAddTask?: () => void;
+  /** 選んでいる絞り込み。スマホでも、絞り込んだ欄はたたまない */
+  filter?: string;
 }) {
+  const compact = useCompact();
   const { initiative: ini, done, total, pct } = model;
   const ctx: Ctx = { idx, kids: childrenMap(idx), order, shown: model.shown };
   const meta = [ini.environment, ini.target].filter(Boolean).join(" · ");
@@ -166,9 +189,16 @@ export function InitiativeCard({
         <span>{meta}</span>
       </div>
       <PhaseRow row={model.phases} />
-      <Section model={model} kind="running" label="いま動いている" limit={6} ctx={ctx} />
-      <Section model={model} kind="ready" label="次にやること" limit={3} ctx={ctx} />
-      <Section model={model} kind="stuck" label="止まっている" ctx={ctx} />
+      <Section model={model} kind="running" label="いま動いている" limit={compact ? 3 : 6} ctx={ctx} />
+      <Section
+        model={model}
+        kind="ready"
+        label="次にやること"
+        limit={3}
+        ctx={ctx}
+        folded={compact && filter !== "ready"}
+      />
+      <Section model={model} kind="stuck" label="止まっている" ctx={ctx} folded={compact && filter !== "stuck"} />
       {model.groups.idle.length > 0 && (
         <details className="grp g-idle">
           <summary>Backlog など {model.groups.idle.length} 件</summary>

@@ -32,16 +32,18 @@ jobs:
         with:
           node-version: 24.24.0
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build
+      - name: mise の共通タスクで依存を導入してビルド
+        run: |
+          roadmap_mise_env="$(node scripts/mise-run.mjs --prepare)" &&
+          eval "$roadmap_mise_env" &&
+          mise run repo:install:web &&
+          mise run repo:build
       - name: 両方の D1 を移行して Worker をデプロイ
-        # 対象の環境だけに絞った資格情報をリポジトリの Secrets に設定する。
-        uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          packageManager: pnpm
-          command: |
-            d1 migrations apply DB --remote
-            d1 migrations apply AUTH_DB --remote
-            deploy
+        # ビルド後の配置だけに、対象の環境へ絞った資格情報を渡す。
+        run: |
+          roadmap_mise_env="$(node scripts/mise-run.mjs --prepare)" &&
+          eval "$roadmap_mise_env" &&
+          mise run repo:deploy:apply
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
