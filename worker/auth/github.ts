@@ -3,11 +3,11 @@ import { base64url, sha256 } from "./crypto";
 
 type Vars = { GITHUB_CLIENT_ID: string; GITHUB_CLIENT_SECRET: string } & OptionalVars;
 
-// 置き場所に道が付いていても（偽の認可サーバーの /api など）落とさないよう、文字列でつなぐ。
+// 空の値は未設定として公式の宛先を使う。置き場所に道が付いていても（偽の認可サーバーの /api など）落とさないよう、文字列でつなぐ。
 const oauthUrl = (env: Vars, path: string) =>
-  `${(env.GITHUB_OAUTH_URL ?? "https://github.com").replace(/\/$/, "")}${path}`;
+  `${(env.GITHUB_OAUTH_URL || "https://github.com").replace(/\/$/, "")}${path}`;
 const apiUrl = (env: Vars, path: string) =>
-  `${(env.GITHUB_API_URL ?? "https://api.github.com").replace(/\/$/, "")}${path}`;
+  `${(env.GITHUB_API_URL || "https://api.github.com").replace(/\/$/, "")}${path}`;
 
 /** PKCE（S256）の code_challenge。 */
 export async function challenge(verifier: string): Promise<string> {

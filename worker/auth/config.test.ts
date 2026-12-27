@@ -61,6 +61,57 @@ describe("公開先の認証設定", () => {
     expect(await rows("SELECT * FROM events")).toEqual(before);
   });
 
+  const PUBLIC_ORIGINS = ["https://roadmap.example.com", "https://roadmap.example.workers.dev"];
+  const OFFICIAL = { GITHUB_OAUTH_URL: "https://github.com", GITHUB_API_URL: "https://api.github.com" };
+
+  it.each([
+    { GITHUB_OAUTH_URL: "https://evil.example" },
+    { GITHUB_API_URL: "https://evil.example/api" },
+    { GITHUB_OAUTH_URL: "http://github.com" },
+    { GITHUB_OAUTH_URL: "not a url" },
+    { GITHUB_OAUTH_URL: " " },
+    { GITHUB_OAUTH_URL: "https://github.com.evil.example" },
+    { GITHUB_OAUTH_URL: "https://github.com@evil.example" },
+    { GITHUB_OAUTH_URL: "https://github.com:8443" },
+    { GITHUB_OAUTH_URL: "https://github.com/other" },
+    { GITHUB_OAUTH_URL: "https://api.github.com" },
+    { GITHUB_API_URL: "https://github.com" },
+    { GITHUB_OAUTH_URL: "http://localhost:8080" },
+    // テスト用の宛先の消し忘れも、公開先では止める
+    { GITHUB_OAUTH_URL: "https://fake-github.test" },
+    { GITHUB_API_URL: "https://fake-github.test/api" },
+  ] as Record<string, string>[])("公開先で GitHub の接続先の上書きを拒否する（%o）", async (vars) => {
+    for (const origin of PUBLIC_ORIGINS) {
+      const response = await send("/login", { ...OFFICIAL, ...vars }, {}, origin);
+      expect(response.status).toBe(503);
+      expect(await response.text()).toContain("GITHUB_OAUTH_URL");
+    }
+  });
+
+  it.each([
+    { GITHUB_OAUTH_URL: undefined, GITHUB_API_URL: undefined },
+    { GITHUB_OAUTH_URL: "", GITHUB_API_URL: "" },
+    OFFICIAL,
+    { GITHUB_OAUTH_URL: "https://github.com/", GITHUB_API_URL: "https://api.github.com/" },
+  ])("公開先で未設定・空・公式の宛先は拒否しない（%o）", async (vars) => {
+    for (const origin of PUBLIC_ORIGINS) {
+      const response = await send("/login", vars as Record<string, string>, {}, origin);
+      expect(response.status).toBe(302);
+      expect(response.headers.get("location")).toMatch(/^https:\/\/github\.com\/login\/oauth\/authorize\?/);
+    }
+  });
+
+  it("転送用の見出しでテスト用の宛先の例外を選べない", async () => {
+    const headers = { host: "roadmap.test", "x-forwarded-host": "roadmap.test" };
+    expect((await send("/login", {}, { headers }, PUBLIC_ORIGINS[0])).status).toBe(503);
+  });
+
+  it("localhost では接続先を上書きできる", async () => {
+    const response = await send("/login", { GITHUB_OAUTH_URL: "http://localhost:8080" }, {}, "http://localhost:5173");
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toMatch(/^http:\/\/localhost:8080\//);
+  });
+
   it.each([32, 43, 44, 64])("下限以上の %i 文字の鍵は拒否しない", async (length) => {
     const response = await send("/login", { COOKIE_SECRET: "k".repeat(length) });
     expect(response.status).toBe(302);

@@ -104,6 +104,7 @@ GitHub の数値の id は `https://api.github.com/users/<login>` の `id` で�
 `sample/dev.vars.example` の COOKIE_SECRET は localhost 専用です。本番では新しく生成した乱数を入力してください。
 localhost 以外では空・公開例・32 文字未満の鍵を拒否します。32 バイト乱数の base64・hex 形式は使えます。
 DEV_LOGIN や id 0 の許可項目が残っている場合も、サインイン・API・MCP は設定エラー（503）で止まります。
+GitHub の接続先を変える `GITHUB_OAUTH_URL`・`GITHUB_API_URL` はテスト用です。本番で公式以外の値が残っている場合も、同じ 503 で止まります。
 上の最初の 4 値は Worker の秘密値として設定し、リポジトリには保存しません。
 入力の説明は `package.json` の `cloudflare.bindings`、必須の秘密値は `wrangler.jsonc` の `secrets.required` にあります。
 
