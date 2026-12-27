@@ -237,7 +237,7 @@ export const WRITE_OPS: Record<string, Op> = {
     const urls = f.list(a.urls, "urls", f.url);
     if (typeof a.id === "string" && m.initiatives.has(a.id)) {
       const before = m.initiatives.get(a.id) as Initiative;
-      const after = { ...before, links: uniq([...before.links, ...urls]) };
+      const after = { ...before, links: uniq([...before.links, ...urls]), version: before.version + 1 };
       return { changes: [{ kind: "initiative", before, after }], result: after };
     }
     return edit(m, a, ctx, (t) => {
@@ -256,8 +256,28 @@ export const WRITE_OPS: Record<string, Op> = {
       environment: f.environment(a.environment),
       target: f.date(a.target, "target"),
       links: uniq(f.list(a.links, "links", f.url)),
+      version: 1,
     };
     return { changes: [{ kind: "initiative", before: null, after }], result: after };
+  },
+
+  /** 題名と目的だけを変える。渡したものだけを変え、目的は空にもできる。 */
+  edit_initiative(m, a) {
+    const id = f.slug(a.id, "id");
+    const before = m.initiatives.get(id);
+    if (!before) throw new OpError(404, `取り組み ${id} がありません`);
+    sameVersion(a, before);
+    if (a.title == null && a.summary == null) throw new OpError(400, "title・summary のどちらかを付けてください");
+    if (a.summary != null && typeof a.summary !== "string") {
+      throw new OpError(400, "summary は文字列にしてください");
+    }
+    const after: Initiative = {
+      ...before,
+      ...(a.title == null ? {} : { title: f.text(a.title, "title") }),
+      ...(a.summary == null ? {} : { summary: a.summary }),
+      version: before.version + 1,
+    };
+    return { changes: [{ kind: "initiative", before, after }], result: after };
   },
 
   add_milestone(m, a, ctx) {
@@ -329,6 +349,7 @@ const ARGS: Record<string, string[]> = {
   claim: EDIT,
   link: [...EDIT, "urls"],
   add_initiative: ["id", "title", "summary", "status", "environment", "target", "links"],
+  edit_initiative: [...EDIT, "title", "summary"],
   add_milestone: ["initiative", "name", "date"],
   edit_milestone: [...EDIT, "initiative", "name", "date"],
   remove_milestone: EDIT,

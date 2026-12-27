@@ -277,6 +277,34 @@ describe("MCP サーバー", () => {
     await client.close();
   });
 
+  it("取り組みの題名と目的を、読んだ版を付けて変えられる", async () => {
+    const client = await connect(await authorize("owner", true));
+    const invoke = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
+    const show = async () => json(await invoke("show_initiative", { id: "garden" }));
+    const before = await show();
+    const args = { op_id: crypto.randomUUID(), id: "garden", version: before.version, summary: "新しい目的" };
+    const edited = json(await invoke("edit_initiative", args));
+    expect(edited).toMatchObject({ title: before.title, summary: "新しい目的", version: before.version + 1 });
+    expect(json(await invoke("edit_initiative", args))).toEqual(edited);
+    const stale = await invoke("edit_initiative", { ...args, op_id: crypto.randomUUID() });
+    expect(stale.isError).toBe(true);
+    expect(JSON.stringify(stale.content)).toContain("version_conflict");
+    // 範囲外の欄は、黙って捨てずに断る
+    const extra = { ...args, op_id: crypto.randomUUID(), version: edited.version, status: "done" };
+    expect((await invoke("edit_initiative", extra)).isError).toBe(true);
+    expect(await show()).toMatchObject(edited);
+    await client.close();
+
+    const reader = await connect(await authorize("helper", false));
+    const denied = await reader.callTool({
+      name: "edit_initiative",
+      arguments: { ...args, op_id: crypto.randomUUID(), version: edited.version },
+    });
+    expect(JSON.stringify(denied.content)).toContain("mcp:write");
+    expect(await rows("SELECT * FROM events")).toHaveLength(1);
+    await reader.close();
+  });
+
   it("マイルストーンを一覧・追加・変更・削除できる", async () => {
     const client = await connect(await authorize("owner", true));
     const run = async (name: string, args: Record<string, unknown>) => {

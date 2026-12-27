@@ -1,6 +1,7 @@
 /** 応答を失った場合も、同じ要求を再送できるよう操作 ID と引数をまとめて保持する。 */
 const OPS = [
   "add_initiative",
+  "edit_initiative",
   "add_task",
   "set_parent",
   "add_milestone",

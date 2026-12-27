@@ -232,7 +232,18 @@ YAML は移行・テスト・退避用だけに残し、利用するときは `s
 MCP クライアントには `https://<自分のホスト名>/mcp` を Streamable HTTP の接続先として登録します。
 ブラウザで GitHub にサインインし、読む権限（`mcp:read`）・書く権限（`mcp:write`）を同意画面で選びます。
 設定のキーはクライアントごとに異なるため、そのクライアントの remote MCP / OAuth の手順に従ってください。
-`next_tasks`、`show_task`、`add_initiative`、`add_task`、`set_status` などを CLI と同じ検証で使えます。
+`next_tasks`、`show_task`、`add_initiative`、`edit_initiative`、`add_task`、`set_status` などを CLI と同じ検証で使えます。
+
+### 取り組みの題名と目的
+
+追加した後でも、題名と目的を変えられます。ID は変えられません。
+
+- **画面**: カードの「編集」から変えます。書く権限がないときは出ません。
+- **CLI**: `edit-initiative`（例は [AGENTS.md](AGENTS.md)）
+- **MCP**: `edit_initiative`
+
+変えた欄だけを書きます。読んだ後にほかで変わっていれば断るので、読み直してから変えます。
+作業の Item・PR・Linear からの同期は、すでにある取り組みの題名と目的を書きません。
 
 ### マイルストーン
 

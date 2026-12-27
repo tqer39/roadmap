@@ -159,12 +159,15 @@ export function InitiativeCard({
   idx,
   order,
   onAddTask,
+  onEdit,
   filter = "all",
 }: {
   model: CardModel;
   idx: Index;
   order: string[];
   onAddTask?: () => void;
+  /** 題名と目的の編集。書く権限が無ければ渡さない */
+  onEdit?: () => void;
   /** 選んでいる絞り込み。スマホでも、絞り込んだ欄はたたまない */
   filter?: string;
 }) {
@@ -177,6 +180,11 @@ export function InitiativeCard({
       <header>
         <h3>{ini.title}</h3>
         <span className={`badge b-${ini.status}`}>{ini.status}</span>
+        {onEdit && (
+          <Button className="create-button" onClick={onEdit} aria-label={`${ini.title}の題名と目的を編集`}>
+            編集
+          </Button>
+        )}
       </header>
       <p className="summary">{ini.summary ?? ""}</p>
       <div className="progress" title={`${done}/${total} 完了`}>

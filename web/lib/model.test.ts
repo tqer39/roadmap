@@ -13,6 +13,7 @@ const ini = (id: string): Initiative => ({
   environment: null,
   target: null,
   links: [],
+  version: 1,
 });
 
 describe("stateOf", () => {

@@ -23,7 +23,7 @@ Python CLI は API を呼ぶ。YAML は移行・サンプル・テスト・退�
 ### 3.2 形
 
 - Worker の `/mcp` に、Streamable HTTP の MCP サーバーを置く。Cloudflare の今の勧めは Agents SDK の `createMcpHandler`（`McpAgent` は非推奨で機能が凍結されている。[Remote MCP server](https://developers.cloudflare.com/agents/guides/remote-mcp-server/)、[McpAgent](https://developers.cloudflare.com/agents/api-reference/mcp-agent-api/)）。実装では、Agents SDK の `createMcpHandler` が包んでいる MCP の TypeScript SDK v2（`@modelcontextprotocol/server`）の `createMcpHandler` を直に使う。状態を持たない 1 要求 1 サーバーの形で、Agents SDK の大きな依存を持ち込まずに済むため。
-- ツールは今の CLI のコマンドと 1 対 1 にする: `list_tasks`、`next_tasks`、`show_task`（`tree` で子孫も返す）、`add_task`、`set_status`、`block`、`depend`、`set_parent`、`link`、`set_phase`、`schedule`、`handoff`、`claim`、`gantt`。
+- ツールは今の CLI のコマンドと 1 対 1 にする: `list_tasks`、`next_tasks`、`show_task`（`tree` で子孫も返す）、`add_task`、`set_status`、`block`、`depend`、`set_parent`、`link`、`set_phase`、`schedule`、`handoff`、`claim`、`gantt`、`edit_initiative`。
 - 中身は 1 つの「操作」の層（TypeScript）にまとめ、MCP・HTTP API・画面が同じ検証を通る（DRY）。検証（依存と親子の循環、存在しない id、日付の範囲など）は今の `store.py` から移す。
 - CLI（Python）は残し、HTTP API を呼ぶだけの薄いクライアントにする。
 - AGENTS.md は「MCP がないときは CLI で」という手順として残す。
@@ -130,7 +130,7 @@ Workers は要求ごとに別の実行になり、つながっている画面の
 
 ### 5.1 表
 
-- `initiatives`、`tasks`（今の YAML の項目、`handoff`、`version`、`parent_id`）
+- `initiatives`（題名・目的の同時編集を見つける `version` を持つ）、`tasks`（今の YAML の項目、`handoff`、`version`、`parent_id`）
 - `task_deps`（`task_id`, `depends_on`）、`task_links`、`task_relations`（duplicate_of・related）
 - `notes`（YAML の短い `notes` 欄）、`tasks.notes_body`（今の `notes/<id>.md` の本文）。既存の API が `notes` 表を短いメモとして使うため、長い本文は別の列に保つ。
 - `events`（追記だけ: `at`, `actor`, `op_id`, `task_id`, `op`, `before`, `after`）、`ops`（`op_id`, 結果。4.1）、`write_guard`（4.1）

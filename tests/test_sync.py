@@ -582,6 +582,22 @@ def test_apply_twice_adds_once_and_creates_unclassified(command):
     assert len(client.calls) == count
 
 
+def test_sync_never_rewrites_existing_initiatives(command):
+    """取り組みの題名・目的は人が直す。未分類の取り組みも、あれば作り直さない。"""
+    client = command["client"]
+    read = client.request
+    client.request = lambda path: (
+        [*read(path), {"id": "unclassified", "title": "直した題名"}]
+        if path == "/api/initiatives"
+        else read(path)
+    )
+    command["run"]("--apply")
+    changed = item("u2", 2, title="新しい題名", prs=["example-owner/garden#1"])
+    command["source"] = source([item("u1", 1, "done"), changed], [pr(1)])
+    assert command["run"]("--apply")[0] == 0
+    assert client.calls and not [op for op, _ in client.calls if op.endswith("_initiative")]
+
+
 def test_apply_updates_in_version_order(command):
     command["run"]("--apply")
     changed = item("u2", 2, title="新しい題名", prs=["example-owner/garden#1"])

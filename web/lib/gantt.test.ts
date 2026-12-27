@@ -34,8 +34,26 @@ describe("visibleTasks", () => {
     const i = idxOf(ts);
     const s = schedule(i, BASE);
     const inis = [
-      { id: "demo", title: "デモ", summary: null, status: "active", environment: null, target: null, links: [] },
-      { id: "other", title: "他", summary: null, status: "active", environment: null, target: null, links: [] },
+      {
+        id: "demo",
+        title: "デモ",
+        summary: null,
+        status: "active",
+        environment: null,
+        target: null,
+        links: [],
+        version: 1,
+      },
+      {
+        id: "other",
+        title: "他",
+        summary: null,
+        status: "active",
+        environment: null,
+        target: null,
+        links: [],
+        version: 1,
+      },
     ];
     const views = ganttViews(inis.slice(0, 1), i, s, BASE, (x) => (x === "other" ? "他" : x));
     expect(views.map((v) => v.key)).toEqual(["all", "demo"]);

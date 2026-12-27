@@ -16,6 +16,7 @@ const initiative: Initiative = {
   environment: null,
   target: null,
   links: [],
+  version: 1,
 };
 
 describe("ガントのリンク", () => {

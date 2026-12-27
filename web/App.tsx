@@ -3,6 +3,7 @@ import { CreateItem, type CreateTarget } from "./components/create-item";
 import { DepGraphSection } from "./components/dep-graph";
 import { GanttSection } from "./components/gantt";
 import { InitiativeCard } from "./components/initiative-card";
+import { InitiativeDialog } from "./components/initiative-dialog";
 import { PersonalTokens } from "./components/personal-tokens";
 import { StartViewToggle } from "./components/start-view-toggle";
 import { TaskDetail } from "./components/task-detail";
@@ -65,6 +66,7 @@ export function App() {
   const [taskId, closeDetail] = useTaskHash();
   const [creation, setCreation] = useState<CreateTarget | null>(null);
   const [created, setCreated] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
   useEffect(() => {
     if (creation) setCreated("");
   }, [creation]);
@@ -107,6 +109,7 @@ export function App() {
       order,
     );
   const detail = taskId ? detailOf(taskId, idx, slots, inis) : null;
+  const editing = inis.find((i) => i.id === editingId);
   const statItems: [number, string][] = [
     [s.active, "進めている取り組み"],
     [s.running, "いま動いている"],
@@ -178,6 +181,7 @@ export function App() {
                   order={order}
                   filter={filter}
                   onAddTask={() => setCreation({ kind: "task", id: i.id, title: i.title })}
+                  onEdit={board.writable ? () => setEditingId(i.id) : undefined}
                 />
               ))}
             </div>
@@ -193,6 +197,7 @@ export function App() {
                       order={order}
                       filter={filter}
                       onAddTask={() => setCreation({ kind: "task", id: i.id, title: i.title })}
+                      onEdit={board.writable ? () => setEditingId(i.id) : undefined}
                     />
                   ))}
                 </div>
@@ -232,6 +237,15 @@ export function App() {
             );
             refresh();
           }}
+        />
+      )}
+      {editing && (
+        <InitiativeDialog
+          key={editing.id}
+          current={editing}
+          actor={board.me}
+          onSaved={refresh}
+          onClose={() => setEditingId(null)}
         />
       )}
       {detail && (

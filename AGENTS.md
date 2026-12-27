@@ -26,6 +26,7 @@ mise run repo:roadmap -- list --stuck --json
 mise run repo:roadmap -- next --json
 mise run repo:roadmap -- show T-1 --tree --json
 mise run repo:roadmap -- show T-1 --notes --version --json
+mise run repo:roadmap -- show garden --version --json
 mise run repo:roadmap -- add garden "種をまく" --parent T-1
 mise run repo:roadmap -- status T-2 in_progress --expected-version 3
 mise run repo:roadmap -- block T-2 "資材の到着待ち"
@@ -38,6 +39,7 @@ mise run repo:roadmap -- link T-2 https://example.com/issues/2
 mise run repo:roadmap -- gantt --json
 mise run repo:roadmap -- milestones --json
 mise run repo:roadmap -- add-milestone garden "種まきを始める" 2027-03-01
+mise run repo:roadmap -- edit-initiative garden --title "庭づくり" --summary "野菜を育てる"
 mise run repo:roadmap -- edit-milestone M-3 --date 2027-03-08 --expected-version 1
 mise run repo:roadmap -- remove-milestone M-3
 mise run repo:roadmap -- validate --json

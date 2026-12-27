@@ -42,7 +42,7 @@ export async function loadModel(db: D1Database): Promise<Model> {
     db.prepare("SELECT task_id, depends_on FROM task_deps ORDER BY rowid"),
     db.prepare("SELECT task_id, url FROM task_links ORDER BY task_id, position"),
     db.prepare("SELECT task_id, related_id FROM task_relations ORDER BY rowid"),
-    db.prepare("SELECT id, title, summary, status, environment, target FROM initiatives ORDER BY id"),
+    db.prepare("SELECT id, title, summary, status, environment, target, version FROM initiatives ORDER BY id"),
     db.prepare("SELECT initiative_id, url FROM initiative_links ORDER BY initiative_id, position"),
     db.prepare("SELECT task_id, body FROM notes"),
     db.prepare(
