@@ -6,19 +6,14 @@ export function isLocalRequest(request: Request): boolean {
   return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(request.url).hostname);
 }
 
-// GitHub の接続先の上書きは、公式の宛先か、公開網で解決されない予約名（.test）だけを許す。
-const OFFICIAL_GITHUB_HOSTS = ["github.com", "api.github.com"];
-
-function unsafeGithubOverride(value: unknown): boolean {
-  if (value === undefined || value === null || value === "") return false;
-  if (typeof value !== "string") return true;
-  try {
-    const url = new URL(value.trim());
-    if (url.protocol !== "https:") return true;
-    return !(OFFICIAL_GITHUB_HOSTS.includes(url.hostname) || url.hostname.endsWith(".test"));
-  } catch {
-    return true;
-  }
+/**
+ * 秘密値や code を送る先なので、公式の宛先との完全一致だけを許す。
+ * 偽の認可サーバー（.test）は、Worker 自身も .test で呼ばれるテストのときだけ使える。公開先の URL は .test にならない。
+ */
+function unsafeGithubOverride(request: Request, value: string | undefined, official: string): boolean {
+  if (!value || value.replace(/\/$/, "") === official) return false;
+  const isTestHost = (url: string) => URL.parse(url)?.hostname.endsWith(".test") ?? false;
+  return !(isTestHost(request.url) && isTestHost(value));
 }
 
 /** 認証を始める前に止める。転送用の見出しや秘密値を応答へ含めない。 */
@@ -33,7 +28,9 @@ export function authConfigurationError(request: Request, env: Cloudflare.Env): R
   const devLogin = (env as OptionalVars).DEV_LOGIN;
   const devUser = (env.ALLOWED_GITHUB_LOGINS ?? "").split(",").some((entry) => /^[^:]+:0+$/.test(entry.trim()));
   const vars = env as OptionalVars;
-  const badEndpoint = unsafeGithubOverride(vars.GITHUB_OAUTH_URL) || unsafeGithubOverride(vars.GITHUB_API_URL);
+  const badEndpoint =
+    unsafeGithubOverride(request, vars.GITHUB_OAUTH_URL, "https://github.com") ||
+    unsafeGithubOverride(request, vars.GITHUB_API_URL, "https://api.github.com");
   if (!badSecret && !devLogin && !devUser && !badEndpoint) return null;
   return Response.json(
     {
