@@ -30,7 +30,7 @@ def bootstrap(tmp_path):
     scripts = root / "scripts"
     scripts.mkdir(parents=True)
     shutil.copyfile(REPOSITORY / "scripts/mise-run.mjs", scripts / "mise-run.mjs")
-    (root / "mise.toml").write_text('[tools]\nnode = "24.24.0"\n', encoding="utf-8")
+    (root / "mise.toml").write_text('[tools]\nnode = "26.15.1"\n', encoding="utf-8")
     target = f"{'macos' if platform.system() == 'Darwin' else 'linux'}-{'arm64' if platform.machine() in ('arm64', 'aarch64') else 'x64'}"
     (scripts / "mise-release.json").write_text(
         json.dumps(
