@@ -11,7 +11,7 @@ lefthook = "2.3.2"
 # 公開前の秘密の検査（全 OS 共通）
 gitleaks = "8.30.1"
 # standards:check は PATH の dev-standards を呼ぶ。.standards/lock.json の版と揃える。
-"go:github.com/tqer39/dev-standards/cmd/dev-standards" = "0.4.57"
+"go:github.com/tqer39/dev-standards/cmd/dev-standards" = "0.4.58"
 
 [tasks."repo:bootstrap"]
 description = "Python と Node.js の依存をロックどおりに入れる"

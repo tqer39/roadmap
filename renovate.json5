@@ -32,12 +32,22 @@
       groupName: 'mise tools',
       // 共有設定が uv に付ける groupSlug を上書きしないと、uv だけ別の PR になる。
       groupSlug: 'mise-tools',
-      automerge: false,
     },
     {
       description: 'dev-standards の生成物は state.json と照合されるので、直接は更新しない',
-      matchFileNames: ['mise.toml'],
+      matchFileNames: [
+        'mise.toml',
+        '.github/workflows/dev-standards.yml',
+        '.github/workflows/dev-standards-version-lag.yml',
+        '.github/workflows/dev-standards-dependabot-alerts.yml',
+      ],
       enabled: false,
+    },
+    {
+      // dev-standards check は、groupName などと同じルールに書いた automerge を確認できない。
+      description: '正本は dev-standards の plan と apply をしてからマージするので、自動マージしない',
+      matchFileNames: ['.standards/mise.project.toml'],
+      automerge: false,
     },
   ],
 }
